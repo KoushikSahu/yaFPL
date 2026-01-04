@@ -6,6 +6,4 @@ Open source tool to help you manage your Fantasy Premier League team.
 
 ### v0
 
-- [ ] Team stats
-- [ ] Player stats
-- [ ] Fixtures
+- [ ] Rank players based on heuristics

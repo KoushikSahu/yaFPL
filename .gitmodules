@@ -1,0 +1,3 @@
+[submodule "FPL-Core-Insights"]
+	path = data/FPL-Core-Insights
+	url = https://github.com/olbauday/FPL-Core-Insights.git

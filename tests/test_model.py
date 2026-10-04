@@ -1,9 +1,7 @@
-"""Tests for the xP XGBoost model + prediction engine (plan Step 5).
+"""Tests for the xP XGBoost model + prediction engine.
 
-Depends on the sibling slices: ``openfpl.model`` (FEATURE_COLS/TARGET_COL)
-and ``openfpl.predict`` (build_prediction_frame/rollforward_avg_last5) as
-specified in the plan contract. Synthetic live-API payloads are built inline
-so no network or CSV is needed except for the schema-drift test.
+Synthetic live-API payloads are built inline so no network or CSV is needed
+except for the schema-drift test.
 """
 
 from __future__ import annotations

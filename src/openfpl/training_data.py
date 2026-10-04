@@ -1,4 +1,4 @@
-"""Build the xP training dataset (implements `.ai/plans/xp_training_dataset.md`).
+"""Build the xP training dataset.
 
 One row per (season, player_id, gw) for every labeled GW ``x`` (gw > 1).
 All features are sourced strictly from GW ``< x`` (history / opponent /

@@ -7,28 +7,41 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+log = logging.getLogger(__name__)
+
+# Repo root: this file is <root>/src/openfpl/fpl_api.py, so
+# parents[0]=openfpl, parents[1]=src, parents[2]=root.
 ROOT = Path(__file__).resolve().parents[2]
 
 BASE = "https://fantasy.premierleague.com/api"
 HEADERS = {"User-Agent": "Mozilla/5.0 (openfpl)"}
 
 
-def _get_json(path: str) -> dict | list:
-    """GET ``BASE + path`` and parse the JSON body, one retry then RuntimeError."""
+def _get_json(path: str, *, tries: int = 3, backoff_s: float = 1.0) -> dict | list:
+    """GET ``BASE + path`` and parse the JSON body.
+
+    Retries ``tries`` times with exponential backoff (``backoff_s * 2**attempt``).
+    Blocking ``sleep`` is safe here: every caller is a single-threaded CLI, so
+    there is no event loop or worker pool to stall.
+    """
     url = BASE + path
     last: Exception | None = None
-    for _ in range(2):
+    for attempt in range(tries):
         try:
             req = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, urllib.error.HTTPError) as e:
             last = e
-    raise RuntimeError(f"GET {url} failed: {last}")
+            if attempt < tries - 1:
+                time.sleep(backoff_s * 2**attempt)
+    raise RuntimeError(f"GET {url} failed after {tries} tries: {last}")
 
 
 def get_bootstrap(cache: Path | None = None) -> dict:
@@ -63,12 +76,14 @@ def resolve_next_gw(bootstrap: dict) -> int:
 
 
 def main() -> None:
+    """Smoke check: fetch bootstrap + resolve next GW (``python -m openfpl.fpl_api``)."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         bootstrap = get_bootstrap()
         gw = resolve_next_gw(bootstrap)
-        print(f"next gameweek: {gw}")
+        log.info("next gameweek: %s", gw)
     except RuntimeError as e:
-        print(f"ERROR: {e}")
+        log.error("%s", e)
         raise SystemExit(1)
 
 

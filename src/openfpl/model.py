@@ -7,12 +7,24 @@ Weekly rerun: ``uv run python -m openfpl.model --append-csv <new-rows> --warm-st
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import xgboost as xgb
 
+from openfpl.model_config import (
+    EARLY_STOPPING_ROUNDS,
+    HYPERPARAMS,
+    MIN_VAL_ROWS,
+    N_ESTIMATORS,
+    WARM_START_ROUNDS,
+)
+
+log = logging.getLogger(__name__)
+
+# File is <root>/src/openfpl/model.py: parents[0]=openfpl, [1]=src, [2]=root.
 ROOT = Path(__file__).resolve().parents[2]
 OUT_PATH = ROOT / "data" / "training" / "xp_training.csv"
 MODEL_OUT = ROOT / "data" / "models" / "xgb_xp.json"
@@ -70,21 +82,6 @@ FEATURE_COLS: list[str] = [
     "is_first_match",
 ]
 
-HYPERPARAMS: dict = {
-    "objective": "reg:squarederror",
-    "max_depth": 6,
-    "eta": 0.05,
-    "subsample": 0.8,
-    "colsample_bytree": 0.8,
-    "lambda": 1.0,
-    "seed": 42,
-    "nthread": -1,
-}
-N_ESTIMATORS = 800
-EARLY_STOPPING_ROUNDS = 50
-WARM_START_ROUNDS = 200
-MIN_VAL_ROWS = 300
-
 
 def load_dataset(path: Path = OUT_PATH) -> pd.DataFrame:
     df = pd.read_csv(path)
@@ -104,6 +101,8 @@ def train_val_split(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     if len(val) < MIN_VAL_ROWS:
         val = latest[latest["gw"] >= max_gw - 2]
     val_min_gw = int(val["gw"].min())
+    # Everything before the validation window trains: all older seasons plus the
+    # latest season's earlier GWs. No leakage: val GWs are strictly after train.
     train = df[(df["season"] != max_season) | (df["gw"] < val_min_gw)]
     return train.reset_index(drop=True), val.reset_index(drop=True)
 
@@ -114,6 +113,14 @@ def train(
     out: Path = MODEL_OUT,
     warm_start: Path | None = None,
 ) -> Path:
+    """Fit on df_train, early-stop on df_val RMSE, save the best iteration.
+
+    EarlyStopping(rounds=N) ends training when validation RMSE has not improved
+    for N consecutive rounds and truncates the booster to the best iteration.
+    Cold train starts from scratch (up to N_ESTIMATORS rounds); a warm start
+    continues from the previous artifact (WARM_START_ROUNDS extra rounds), so
+    the weekly refit adapts rather than relearning history.
+    """
     dtrain = xgb.DMatrix(df_train[FEATURE_COLS].to_numpy(), label=df_train[TARGET_COL].to_numpy())
     dval = xgb.DMatrix(df_val[FEATURE_COLS].to_numpy(), label=df_val[TARGET_COL].to_numpy())
     y_train = df_train[TARGET_COL].to_numpy()
@@ -141,14 +148,14 @@ def train(
     rmse = float(np.sqrt(np.mean((preds - y_val) ** 2)))
     mae = float(np.mean(np.abs(preds - y_val)))
     baseline = float(np.sqrt(np.mean((y_train.mean() - y_val) ** 2)))
-    print(f"train rows: {len(df_train)}, val rows: {len(df_val)}")
-    print(f"val RMSE: {rmse:.4f}, val MAE: {mae:.4f}, mean-baseline RMSE: {baseline:.4f}")
+    log.info("train rows: %d, val rows: %d", len(df_train), len(df_val))
+    log.info("val RMSE: %.4f, val MAE: %.4f, mean-baseline RMSE: %.4f", rmse, mae, baseline)
     if not rmse < baseline:
         raise RuntimeError(f"val RMSE {rmse:.4f} not below baseline {baseline:.4f}.")
 
     out.parent.mkdir(parents=True, exist_ok=True)
     booster.save_model(out)
-    print(f"Wrote {out}")
+    log.info("Wrote %s", out)
     return out
 
 
@@ -158,13 +165,14 @@ def build(append_csv: Path | None = None, warm_start: Path | None = None) -> Pat
         new_rows = pd.read_csv(append_csv)
         combined = pd.concat([base, new_rows], ignore_index=True)
         combined.to_csv(OUT_PATH, index=False)
-        print(f"Appended {len(new_rows)} rows to {OUT_PATH} ({len(combined)} total)")
+        log.info("Appended %d rows to %s (%d total)", len(new_rows), OUT_PATH, len(combined))
     df = load_dataset()
     df_train, df_val = train_val_split(df)
     return train(df_train, df_val, warm_start=warm_start)
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Train the XGBoost xP regressor.")
     parser.add_argument("--append-csv", type=Path, default=None)
     parser.add_argument("--warm-start", type=Path, default=None)
@@ -172,7 +180,7 @@ def main() -> None:
     try:
         build(append_csv=args.append_csv, warm_start=args.warm_start)
     except RuntimeError as e:
-        print(f"ERROR: {e}")
+        log.error("%s", e)
         raise SystemExit(1)
 
 

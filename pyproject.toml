@@ -9,6 +9,7 @@ requires-python = ">=3.13"
 dependencies = [
     "pandas>=3.0.5",
     "xgboost>=2.1",
+    "tensorboardX>=2.6",
 ]
 
 [project.scripts]

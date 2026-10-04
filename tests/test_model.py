@@ -134,3 +134,42 @@ def test_dgw_single_row():
     assert len(sgw) == 1
     assert int(sgw["n_fixtures"].iloc[0]) == 1
     assert int(sgw["is_dgw"].iloc[0]) == 0
+
+
+def test_train_tensorboard_logging_and_gate(tmp_path, monkeypatch):
+    """TB logging writes events; log_dir=None needs no TB import; RMSE gate intact."""
+    import sys
+
+    import numpy as np
+    import xgboost as xgb
+
+    from openfpl.model import train
+
+    rng = np.random.default_rng(0)
+    i_avg = FEATURE_COLS.index("avg_points_last5")
+    i_g = FEATURE_COLS.index("goals_per90")
+
+    def _frame(n: int, constant: bool = False) -> pd.DataFrame:
+        x = rng.normal(size=(n, len(FEATURE_COLS)))
+        df = pd.DataFrame(x, columns=FEATURE_COLS)
+        df[TARGET_COL] = 5.0 if constant else 3.0 + 1.5 * x[:, i_avg] + 0.5 * x[:, i_g] + rng.normal(scale=0.5, size=n)
+        return df
+
+    df_train, df_val = _frame(300), _frame(80)
+    tb_dir = tmp_path / "tb"
+    out_tb = tmp_path / "m1.json"
+    assert train(df_train, df_val, out=out_tb, log_dir=tb_dir) == out_tb
+    assert list(tb_dir.rglob("events*"))  # fails if TB logging silently no-ops
+
+    monkeypatch.setitem(sys.modules, "tensorboardX", None)  # any TB import now raises
+    out_plain = tmp_path / "m2.json"
+    assert train(df_train, df_val, out=out_plain, log_dir=None) == out_plain
+    b1, b2 = xgb.Booster(), xgb.Booster()
+    b1.load_model(out_tb)
+    b2.load_model(out_plain)
+    dval = xgb.DMatrix(df_val[FEATURE_COLS].to_numpy())
+    assert np.allclose(b1.predict(dval), b2.predict(dval))  # logging never alters training
+
+    with pytest.raises(RuntimeError):  # constant labels: RMSE can't beat a zero baseline
+        train(_frame(50, constant=True), _frame(20, constant=True),
+              out=tmp_path / "bad.json", log_dir=tmp_path / "tb-bad")

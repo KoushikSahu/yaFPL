@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 data/training/
+data/models/
+data/cache/
+data/predictions/
+.ai/

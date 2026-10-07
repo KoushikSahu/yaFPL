@@ -6,8 +6,6 @@ except for the schema-drift test.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pandas as pd
 import pytest
 
@@ -16,7 +14,7 @@ from openfpl.training_data import CUMULATIVE_STATS
 
 from openfpl.predict import build_prediction_frame, rollforward_avg_last5
 
-OUT = Path("data/training/xp_training.csv")
+from openfpl.paths import TRAINING_CSV as OUT
 needs_csv = pytest.mark.skipif(not OUT.exists(), reason="run training_data.build() first")
 
 IDENTITY_COLS = ["season", "player_id", "web_name", "gw", "team_code"]

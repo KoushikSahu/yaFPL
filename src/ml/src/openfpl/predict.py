@@ -9,7 +9,7 @@ forward (actuals first, then earlier predictions of the same run).
 Model persistence uses the native xgboost API (`xgb.Booster.save_model` /
 `load_model`): `XGBRegressor` requires scikit-learn, which the plan excludes.
 
-Run: ``uv run python -m openfpl.predict --gameweek N`` (repo root, needs network).
+Run: ``uv run python -m openfpl.predict --gameweek N`` (from src/ml, needs network).
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import xgboost as xgb
 
 from openfpl import fpl_api
 from openfpl.model import FEATURE_COLS
+from openfpl.paths import CACHE_DIR, MODEL_PATH, PREDICTIONS_DIR
 from openfpl.training_data import (
     CUMULATIVE_STATS,
     FIRST_MATCH_REST_DAYS,
@@ -34,9 +35,8 @@ from openfpl.training_data import (
     per90_col,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-MODEL_DEFAULT = ROOT / "data" / "models" / "xgb_xp.json"
-PREDICTIONS_DEFAULT = ROOT / "data" / "predictions"
+MODEL_DEFAULT = MODEL_PATH  # alias kept for --model default
+PREDICTIONS_DEFAULT = PREDICTIONS_DIR
 LAST_GW = 38
 
 ELEMENT_TYPE_POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
@@ -558,8 +558,7 @@ def main() -> None:
         args = parser.parse_args()
         if args.horizon is not None and args.horizon < 1:
             raise RuntimeError("--horizon must be >= 1")
-
-        bootstrap = fpl_api.get_bootstrap(ROOT / "data" / "cache")
+        bootstrap = fpl_api.get_bootstrap(CACHE_DIR)
         gw = args.gameweek if args.gameweek is not None else fpl_api.resolve_next_gw(bootstrap)
         horizon = args.horizon if args.horizon is not None else max(1, LAST_GW - gw + 1)
         if not Path(args.model).exists():

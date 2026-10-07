@@ -1,0 +1,53 @@
+version: "3"
+
+vars:
+  ML_DIR: src/ml
+  TB_PORT: 6006
+
+tasks:
+  ml:deps:
+    desc: Sync the ML venv (uv sync)
+    dir: "{{.ML_DIR}}"
+    cmds:
+      - uv sync
+
+  ml:build-data:
+    desc: Build training rows -> data/training/xp_training.csv
+    dir: "{{.ML_DIR}}"
+    cmds:
+      - uv run python -m openfpl.training_data
+
+  ml:train:
+    desc: Cold-train xP regressor -> data/models/xgb_xp.json (+ TensorBoard logs)
+    dir: "{{.ML_DIR}}"
+    cmds:
+      - uv run python -m openfpl.model {{.CLI_ARGS}}
+
+  ml:train:warm:
+    desc: Weekly refit from previous artifact (needs APPEND_CSV=<new-rows>)
+    dir: "{{.ML_DIR}}"
+    cmds:
+      - uv run python -m openfpl.model --append-csv {{.APPEND_CSV}} --warm-start {{.CLI_ARGS}}
+
+  ml:predict:
+    desc: Predict upcoming GWs (pass CLI_ARGS='--gameweek N --horizon K')
+    dir: "{{.ML_DIR}}"
+    cmds:
+      - uv run python -m openfpl.predict {{.CLI_ARGS}}
+
+  ml:test:
+    desc: Run ML pytest suite
+    dir: "{{.ML_DIR}}"
+    cmds:
+      - uv run pytest
+
+  ml:clean:
+    desc: Remove generated ML outputs + venv (keeps committed sources)
+    cmds:
+      - rm -rf data/training data/models data/runs data/cache data/predictions {{.ML_DIR}}/.venv
+      - find {{.ML_DIR}} -name __pycache__ -type d -prune -exec rm -rf {} +
+
+  ml:tb:
+    desc: Serve TensorBoard from latest data/runs
+    cmds:
+      - uv run --project {{.ML_DIR}} tensorboard --logdir data/runs --port {{.TB_PORT}}

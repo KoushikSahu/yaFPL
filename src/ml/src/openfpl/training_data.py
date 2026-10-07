@@ -6,20 +6,20 @@ strength from the GW ``x-1`` snapshot or earlier); the label is
 ``event_points`` from the GW ``x`` snapshot. Deterministic: no randomness,
 sorted output. pandas only.
 
-Run: ``uv run python -m openfpl.training_data`` (repo root).
+Run: ``uv run python -m openfpl.training_data`` (from src/ml).
 """
 
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[2]
-SUBMODULE = ROOT / "data" / "FPL-Core-Insights" / "data"
-OUT_PATH = ROOT / "data" / "training" / "xp_training.csv"
+from openfpl.paths import SUBMODULE_DATA, TRAINING_CSV
+
+SUBMODULE = SUBMODULE_DATA  # alias kept for tests importing gw_dir internals
+OUT_PATH = TRAINING_CSV
 
 SEASONS = ("2025-2026", "2026-2027")
 PREM_MARKER = "-prem-"

@@ -50,7 +50,7 @@ def test_team_key_covers_gw1_prem_values():
         assert vals <= set(key_map)
 
 
-OUT = __import__("pathlib").Path("data/training/xp_training.csv")
+from openfpl.paths import TRAINING_CSV as OUT
 needs_csv = pytest.mark.skipif(not OUT.exists(), reason="run build() first")
 
 

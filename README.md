@@ -11,6 +11,8 @@ Open source tool to help you manage your Fantasy Premier League team.
 
 ## Weekly run order
 
+All commands below run from the ML project at `src/ml`.
+
 | Step | Command | Flags |
 | ---- | ------- | ----- |
 | 1. Build training rows | `uv run python -m openfpl.training_data` | none |
@@ -19,4 +21,4 @@ Open source tool to help you manage your Fantasy Premier League team.
 
 ## TensorBoard
 
-Training logs to `data/runs/xp_<UTC timestamp>` by default (`[/warm]` suffix on warm starts). View with `uv run tensorboard --logdir data/runs`. Scalars per round: `loss/train_rmse`, `loss/val_rmse`; final: `final/val_rmse`, `final/val_mae`, `final/baseline_rmse`, `final/best_iteration`; plus `hparams/` text, `feature_importance/gain`, and `pred/val` + `label/val` histograms.
+Training logs to `data/runs/xp_<UTC timestamp>` by default (`[/warm]` suffix on warm starts). View with `uv run --project src/ml tensorboard --logdir data/runs`. Scalars per round: `loss/train_rmse`, `loss/val_rmse`; final: `final/val_rmse`, `final/val_mae`, `final/baseline_rmse`, `final/best_iteration`; plus `hparams/` text, `feature_importance/gain`, and `pred/val` + `label/val` histograms.

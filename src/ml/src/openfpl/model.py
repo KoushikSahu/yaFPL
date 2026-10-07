@@ -1,7 +1,7 @@
 """Train + evaluate the single XGBoost xP regressor.
 
-Cold train: ``uv run python -m openfpl.model`` (writes data/models/xgb_xp.json).
-Weekly rerun: ``uv run python -m openfpl.model --append-csv <new-rows> --warm-start data/models/xgb_xp.json``.
+ Cold train: ``uv run python -m openfpl.model`` (from src/ml; writes data/models/xgb_xp.json).
+ Weekly rerun: ``uv run python -m openfpl.model --append-csv <new-rows> --warm-start`` (resumes from that artifact).
 """
 
 from __future__ import annotations
@@ -16,24 +16,23 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from openfpl.model_config import (
+from openfpl.configs.model import (
     EARLY_STOPPING_ROUNDS,
     HYPERPARAMS,
     MIN_VAL_ROWS,
     N_ESTIMATORS,
     WARM_START_ROUNDS,
 )
+from openfpl.paths import MODEL_PATH, RUNS_DIR, TRAINING_CSV
 
 log = logging.getLogger(__name__)
 
-# File is <root>/src/openfpl/model.py: parents[0]=openfpl, [1]=src, [2]=root.
-ROOT = Path(__file__).resolve().parents[2]
-OUT_PATH = ROOT / "data" / "training" / "xp_training.csv"
-MODEL_OUT = ROOT / "data" / "models" / "xgb_xp.json"
+OUT_PATH = TRAINING_CSV  # alias kept for load_dataset/build callers
+MODEL_OUT = MODEL_PATH
 
 
 def _default_run_dir(warm: bool = False) -> Path:
-    run = ROOT / "data" / "runs" / f"xp_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}"
+    run = RUNS_DIR / f"xp_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}"
     return run / "warm" if warm else run
 
 IDENTITY_COLS = ["season", "player_id", "web_name", "gw", "team_code"]
@@ -213,7 +212,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Train the XGBoost xP regressor.")
     parser.add_argument("--append-csv", type=Path, default=None)
-    parser.add_argument("--warm-start", type=Path, default=None)
+    parser.add_argument("--warm-start", type=Path, nargs="?", const=MODEL_PATH, default=None)
     parser.add_argument("--tb-dir", type=Path, default=None)
     parser.add_argument("--no-tb", action="store_true")
     args = parser.parse_args()

@@ -1,6 +1,6 @@
 """Minimal live FPL API client (stdlib only).
 
-Run: ``uv run python -m openfpl.fpl_api`` (repo root, needs network).
+Run: ``uv run python -m openfpl.fpl_api`` (from src/ml, needs network).
 """
 
 from __future__ import annotations
@@ -13,11 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-log = logging.getLogger(__name__)
-
-# Repo root: this file is <root>/src/openfpl/fpl_api.py, so
-# parents[0]=openfpl, parents[1]=src, parents[2]=root.
-ROOT = Path(__file__).resolve().parents[2]
+from openfpl.paths import CACHE_DIR
 
 BASE = "https://fantasy.premierleague.com/api"
 HEADERS = {"User-Agent": "Mozilla/5.0 (openfpl)"}
@@ -47,9 +43,7 @@ def _get_json(path: str, *, tries: int = 3, backoff_s: float = 1.0) -> dict | li
 def get_bootstrap(cache: Path | None = None) -> dict:
     """GET /bootstrap-static/, cache raw JSON, return parsed."""
     if cache is None:
-        cache = ROOT / "data" / "cache" / f"bootstrap_{datetime.date.today().isoformat()}.json"
-    elif cache.suffix != ".json":
-        cache = cache / f"bootstrap_{datetime.date.today().isoformat()}.json"
+        cache = CACHE_DIR / f"bootstrap_{datetime.date.today().isoformat()}.json"
     data = _get_json("/bootstrap-static/")
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(data), encoding="utf-8")

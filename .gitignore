@@ -7,4 +7,5 @@ data/training/
 data/models/
 data/cache/
 data/predictions/
+data/runs/
 .ai/

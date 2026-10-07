@@ -11,15 +11,20 @@ dependencies = [
     "xgboost>=2.1",
     "tensorboardX>=2.6",
 ]
-
 [project.scripts]
 openfpl = "openfpl:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+package = true
 
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
-
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "tensorboard>=2.16",
 ]

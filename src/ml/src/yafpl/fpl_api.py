@@ -1,6 +1,6 @@
 """Minimal live FPL API client (stdlib only).
 
-Run: ``uv run python -m openfpl.fpl_api`` (from src/ml, needs network).
+Run: ``uv run python -m yafpl.fpl_api`` (from src/ml, needs network).
 """
 
 from __future__ import annotations
@@ -11,10 +11,10 @@ import time
 import urllib.error
 import urllib.request
 
-from openfpl.paths import CACHE_DIR
+from yafpl.paths import CACHE_DIR
 
 BASE = "https://fantasy.premierleague.com/api"
-HEADERS = {"User-Agent": "Mozilla/5.0 (openfpl)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (yafpl)"}
 
 
 def _get_json(path: str, *, tries: int = 3, backoff_s: float = 1.0) -> dict | list:
@@ -67,7 +67,7 @@ def resolve_next_gw(bootstrap: dict) -> int:
 
 
 def main() -> None:
-    """Smoke check: fetch bootstrap + resolve next GW (``python -m openfpl.fpl_api``)."""
+    """Smoke check: fetch bootstrap + resolve next GW (``python -m yafpl.fpl_api``)."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         bootstrap = get_bootstrap()

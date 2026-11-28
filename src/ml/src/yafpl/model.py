@@ -1,7 +1,7 @@
 """Train + evaluate the single XGBoost xP regressor.
 
- Cold train: ``uv run python -m openfpl.model`` (from src/ml; writes data/models/xgb_xp.json).
- Weekly rerun: ``uv run python -m openfpl.model --append-csv <new-rows> --warm-start`` (resumes from that artifact).
+ Cold train: ``uv run python -m yafpl.model`` (from src/ml; writes data/models/xgb_xp.json).
+ Weekly rerun: ``uv run python -m yafpl.model --append-csv <new-rows> --warm-start`` (resumes from that artifact).
 """
 
 from __future__ import annotations
@@ -16,14 +16,14 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from openfpl.configs.model import (
+from yafpl.configs.model import (
     EARLY_STOPPING_ROUNDS,
     HYPERPARAMS,
     MIN_VAL_ROWS,
     N_ESTIMATORS,
     WARM_START_ROUNDS,
 )
-from openfpl.paths import MODEL_PATH, RUNS_DIR, TRAINING_CSV
+from yafpl.paths import MODEL_PATH, RUNS_DIR, TRAINING_CSV
 
 log = logging.getLogger(__name__)
 

@@ -9,7 +9,7 @@ forward (actuals first, then earlier predictions of the same run).
 Model persistence uses the native xgboost API (`xgb.Booster.save_model` /
 `load_model`): `XGBRegressor` requires scikit-learn, which the plan excludes.
 
-Run: ``uv run python -m openfpl.predict --gameweek N`` (from src/ml, needs network).
+Run: ``uv run python -m yafpl.predict --gameweek N`` (from src/ml, needs network).
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from openfpl import fpl_api
-from openfpl.model import FEATURE_COLS
-from openfpl.paths import MODEL_PATH, PREDICTIONS_DIR
-from openfpl.training_data import (
+from yafpl import fpl_api
+from yafpl.model import FEATURE_COLS
+from yafpl.paths import MODEL_PATH, PREDICTIONS_DIR
+from yafpl.training_data import (
     CUMULATIVE_STATS,
     FIRST_MATCH_REST_DAYS,
     PER90_BASES,
@@ -461,7 +461,7 @@ def build_prediction_frame(
 
 
 def load_model(path: Path) -> xgb.Booster:
-    """Load a native-Booster artifact written by openfpl.model.train."""
+    """Load a native-Booster artifact written by yafpl.model.train."""
     bst = xgb.Booster()
     bst.load_model(path)
     return bst
@@ -481,7 +481,7 @@ def build_team_aux() -> pd.DataFrame | None:
     Returns None (with a warning) when the curated match-stats source is
     absent -- callers fall back to league means / PL-only kickoffs.
     """
-    from openfpl.training_data import (
+    from yafpl.training_data import (
         SEASONS,
         finished_prem_rows,
         load_season,

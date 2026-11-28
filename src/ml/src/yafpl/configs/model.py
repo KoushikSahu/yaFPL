@@ -1,7 +1,7 @@
 """Training hyperparameters + constants for the XGBoost xP regressor.
 
 Single home for every tunable so weekly retunes touch one file. Imported by
-``openfpl.model``; nothing here is read at prediction time.
+``yafpl.model``; nothing here is read at prediction time.
 """
 
 from __future__ import annotations

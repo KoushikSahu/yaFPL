@@ -6,7 +6,7 @@ strength from the GW ``x-1`` snapshot or earlier); the label is
 ``event_points`` from the GW ``x`` snapshot. Deterministic: no randomness,
 sorted output. pandas only.
 
-Run: ``uv run python -m openfpl.training_data`` (from src/ml).
+Run: ``uv run python -m yafpl.training_data`` (from src/ml).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from openfpl.paths import SUBMODULE_DATA, TRAINING_CSV
+from yafpl.paths import SUBMODULE_DATA, TRAINING_CSV
 
 SUBMODULE = SUBMODULE_DATA  # alias kept for tests importing gw_dir internals
 OUT_PATH = TRAINING_CSV

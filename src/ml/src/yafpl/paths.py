@@ -1,6 +1,6 @@
 """Single home for repo + ml filesystem roots.
 
-Depth map for ``src/ml/src/openfpl/<mod>.py``: parent 0=openfpl, 1=src,
+Depth map for ``src/ml/src/yafpl/<mod>.py``: parent 0=yafpl, 1=src,
 2=ml project dir, 3=src, 4=repo root. Every module MUST import these
 instead of walking up on its own (that broke when the project moved).
 

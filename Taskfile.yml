@@ -16,8 +16,14 @@ tasks:
     cmds:
       - uv sync
 
+  ml:fetch-data:
+    desc: Move the FPL-Core-Insights submodule to the latest upstream commit
+    cmds:
+      - git submodule update --init --remote data/FPL-Core-Insights
+
   ml:build-data:
-    desc: Build training rows -> data/training/xp_training.csv
+    desc: Refresh FPL-Core-Insights, then build training rows -> data/training/xp_training.csv
+    deps: [ml:fetch-data]
     dir: "{{.ML_DIR}}"
     cmds:
       - uv run python -m yafpl.training_data

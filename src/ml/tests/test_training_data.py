@@ -7,7 +7,10 @@ from yafpl.training_data import (
     REQUIRED_PLAYERSTAT_COLS,
     finished_prem_rows,
     gw_dir,
+    match_totals,
+    rolling_form,
     team_key_map,
+    team_match_log,
 )
 
 LEAKY_MARKERS = ("per_90", "rank", "form", "ep_next", "ep_this",
@@ -48,6 +51,32 @@ def test_team_key_covers_gw1_prem_values():
         vals = set(pr["home_team"].dropna().astype(int)) | set(
             pr["away_team"].dropna().astype(int))
         assert vals <= set(key_map)
+
+
+def test_match_totals_reproduce_fpl_snapshot():
+    """2024-25 rebuilds snapshot stats from playermatchstats; the exact ones must
+    equal FPL's cumulative values where both sources exist (2025-26 GW1-20)."""
+    pms = pd.concat([pd.read_csv(gw_dir("2025-2026", g) / "playermatchstats.csv").assign(gw=g)
+                     for g in range(1, 21)])
+    got = match_totals(pms).query("gw == 20").set_index("player_id")
+    truth = pd.read_csv(gw_dir("2025-2026", 20) / "playerstats.csv").set_index("id")
+    j = truth.join(got, rsuffix="_r", how="inner")
+    assert len(j) > 400
+    for c in ("minutes", "goals_scored", "assists", "saves"):
+        assert (j[c] == j[c + "_r"]).all(), c
+
+
+def test_rolling_form_uses_only_last_window_before_cutoff():
+    """Form must ignore matches at/after the cutoff (leakage) and older than the window."""
+    rows = [{"match_id": f"25-26-prem-{i}", "finished": True, "home_team": 1, "away_team": 2,
+             "kickoff_time": f"2025-08-{i + 1:02d}T15:00:00Z", "home_score": i, "away_score": 0,
+             "home_expected_goals_xg": float(i), "away_expected_goals_xg": 0.5} for i in range(12)]
+    log = team_match_log({1: pd.DataFrame(rows)})
+    form = rolling_form(log, pd.Timestamp("2025-08-11T15:00:00Z"))  # matches 0..9 are before
+    assert form.at[1, "games"] == 8  # FORM_WINDOW
+    assert form.at[1, "gf_pg"] == pytest.approx(sum(range(2, 10)) / 8)
+    assert form.at[2, "xga_pg"] == pytest.approx(sum(range(2, 10)) / 8)
+    assert form.at[2, "cs_rate"] == pytest.approx(0.0)  # match 0 (team 2 kept a CS) is out of window
 
 
 from yafpl.paths import TRAINING_CSV as OUT

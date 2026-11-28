@@ -22,7 +22,7 @@ Also needed: [uv](https://docs.astral.sh/uv/), Go and [Bun](https://bun.sh). Run
 Run from the repo root. The API reads the prediction CSVs, so build the data, train the model and predict first. Rebuild the training CSV and model after any feature change; old artefacts use the old feature scales.
 
 ```sh
-task ml:build-data && task ml:train -- --no-tb
+task ml:build-data && task ml:train -- --no-tb   # build-data first moves the FPL-Core-Insights submodule to upstream HEAD
 task ml:predict -- --horizon 6   # writes data/predictions/gw{N}_to_gw{M}.csv
 task api:run                     # Go API on http://127.0.0.1:8080
 task web:deps && task web:dev    # Next.js on http://localhost:3000

@@ -1,8 +1,8 @@
 """Build the xP training dataset.
 
 One row per (season, player_id, gw) for every labeled GW ``x`` (gw > 1).
-All features are sourced strictly from GW ``< x`` (history / opponent /
-strength from the GW ``x-1`` snapshot or earlier); the label is
+All features are sourced strictly from before GW ``x`` (history from the GW
+``x-1`` snapshot, team form from matches kicked off before GW ``x``); the label is
 ``event_points`` from the GW ``x`` snapshot. Deterministic: no randomness,
 sorted output. pandas only.
 
@@ -21,7 +21,7 @@ from yafpl.paths import SUBMODULE_DATA, TRAINING_CSV
 SUBMODULE = SUBMODULE_DATA  # alias kept for tests importing gw_dir internals
 OUT_PATH = TRAINING_CSV
 
-SEASONS = ("2025-2026", "2026-2027")
+SEASONS = ("2024-2025", "2025-2026", "2026-2027")
 PREM_MARKER = "-prem-"
 FIRST_MATCH_REST_DAYS = 99.0
 
@@ -55,7 +55,7 @@ POSITIONS = {"Goalkeeper": "GKP", "Defender": "DEF", "Midfielder": "MID", "Forwa
 
 REQUIRED_PLAYERSTAT_COLS = list(dict.fromkeys(
     ["id", "gw", "web_name", "minutes", "starts", "event_points", "total_points",
-     "now_cost", "status", "chance_of_playing_next_round", "selected_by_percent"]
+     "status", "chance_of_playing_next_round"]
     + list(CUMULATIVE_STATS)
 ))
 
@@ -100,26 +100,91 @@ def finished_prem_rows(matches: pd.DataFrame) -> pd.DataFrame:
 
 
 
+def season_matches(season: str) -> dict[int, pd.DataFrame]:
+    """GW -> matches.csv for either submodule layout."""
+    base = SUBMODULE / season
+    d = base / "By Gameweek" if (base / "By Gameweek").is_dir() else base / "matches"
+    return {int(p.name[2:]): pd.read_csv(p / "matches.csv")
+            for p in d.iterdir() if re.fullmatch(r"GW\d+", p.name)}
+
+
+def _read_by_gameweek(season: str) -> tuple[dict, dict, dict, pd.DataFrame, pd.DataFrame]:
+    """Per-GW snapshots from the ``By Gameweek/GW{n}`` layout."""
+    matches = season_matches(season)
+    playerstats = {gw: pd.read_csv(gw_dir(season, gw) / "playerstats.csv") for gw in matches}
+    teams = {gw: pd.read_csv(gw_dir(season, gw) / "teams.csv") for gw in matches}
+    base = SUBMODULE / season
+    return (playerstats, matches, teams,
+            pd.read_csv(base / "team_history.csv"), pd.read_csv(base / "players.csv"))
+
+
+def match_totals(pms: pd.DataFrame) -> pd.DataFrame:
+    """Cumulative per-(player_id, gw) snapshot stats from per-match rows (``gw`` column).
+
+    PL matches only. minutes/goals/assists/saves match FPL exactly (checked
+    against 2025-26 snapshots). The rest are approximations, because the rows
+    carry no lineup or goal times: starts = top-22 minutes in the match,
+    goals_conceded = full-match team conceded scaled by minutes/90,
+    clean_sheets = 60+ minutes and the team conceded none.
+    """
+    m = pms[pms["match_id"].str.contains(PREM_MARKER, na=False)].drop_duplicates(["player_id", "match_id"])
+    m = m.sort_values(["match_id", "minutes_played", "player_id"], ascending=[True, False, True])
+    tgc = m["team_goals_conceded"]
+    per = pd.DataFrame({
+        "player_id": m["player_id"], "gw": m["gw"],
+        "minutes": m["minutes_played"], "goals_scored": m["goals"],
+        "assists": m["assists"], "saves": m["saves"],
+        "starts": (m.groupby("match_id").cumcount() < 22).astype(int),
+        "goals_conceded": (tgc * (m["minutes_played"] / 90).clip(upper=1)).fillna(0),
+        "clean_sheets": ((m["minutes_played"] >= 60) & (tgc == 0)).astype(int),
+    })
+    g = per.groupby(["player_id", "gw"]).sum()
+    full = g.reindex(pd.MultiIndex.from_product(g.index.levels), fill_value=0)
+    return full.groupby(level="player_id").cumsum().reset_index()
+
+
+def _read_flat(season: str) -> tuple[dict, dict, dict, pd.DataFrame, pd.DataFrame]:
+    """Seasons without ``By Gameweek`` (2024-25): one playerstats file with a
+    ``gw`` column that lacks minutes/starts/goals/assists/saves/conceded/clean
+    sheets/web_name (rebuilt via match_totals and players.csv), one teams.csv,
+    and no team_history (players.csv team_code is used)."""
+    base = SUBMODULE / season
+    matches = season_matches(season)
+    pms = pd.concat([pd.read_csv(p).assign(gw=int(p.parent.name[2:]))
+                     for p in (base / "playermatchstats").glob("GW*/playermatchstats.csv")])
+    players = pd.read_csv(base / "players" / "players.csv")
+    ps = pd.read_csv(base / "playerstats" / "playerstats.csv")
+    ps = ps.merge(match_totals(pms).rename(columns={"player_id": "id"}), on=["id", "gw"], how="left")
+    ps = ps.fillna({c: 0 for c in ("minutes", "starts", "goals_scored", "assists", "saves",
+                                   "goals_conceded", "clean_sheets")})
+    ps["web_name"] = ps["id"].map(players.set_index("player_id")["web_name"])
+    teams = pd.read_csv(base / "teams" / "teams.csv")
+    th = pd.DataFrame({"player_id": pd.Series(dtype=int), "gw": pd.Series(dtype=int),
+                       "team_code": pd.Series(dtype=int)})
+    return ({gw: ps[ps["gw"] == gw] for gw in matches}, matches,
+            {gw: teams for gw in matches}, th, players)
+
+
 def load_season(season: str) -> dict:
     """Read all GW snapshots with >=1 finished prem match (read-only).
 
     GWs whose prem matches are all unfinished have empty playerstats (0 rows)
     and NaN scores, so they carry no usable signal and are skipped. Partially
     finished GWs contribute only through per-match finished filtering in
-    opponent_table/rest_entries/build_gw_rows.
+    team_match_log/rest_entries/build_gw_rows.
     """
-    gws = discover_gws(season)
+    by_gw = (SUBMODULE / season / "By Gameweek").is_dir()
+    all_ps, all_m, all_t, team_history, players = (_read_by_gameweek if by_gw else _read_flat)(season)
     playerstats: dict[int, pd.DataFrame] = {}
     matches: dict[int, pd.DataFrame] = {}
     teams: dict[int, pd.DataFrame] = {}
     finished_gws: list[int] = []
-    for gw in gws:
-        d = gw_dir(season, gw)
-        m = pd.read_csv(d / "matches.csv")
+    for gw in sorted(all_m):
+        m = all_m[gw]
         if len(finished_prem_rows(m)) == 0:
             print(f"NOTE: skipping {season} GW{gw} (no finished prem matches).")
             continue
-        ps = pd.read_csv(d / "playerstats.csv")
+        ps = all_ps[gw]
         # Allowlist select below: raw snapshots ship untrusted per-90/rank/
         # form columns, but only REQUIRED_PLAYERSTAT_COLS ever enter the
         # build (guarded by test_required_cols_exclude_leaky_sources).
@@ -128,7 +193,7 @@ def load_season(season: str) -> dict:
             raise RuntimeError(f"{season} GW{gw} playerstats missing cols: {missing}")
         playerstats[gw] = ps
         matches[gw] = m
-        teams[gw] = pd.read_csv(d / "teams.csv")
+        teams[gw] = all_t[gw]
         finished_gws.append(gw)
     if not finished_gws:
         raise RuntimeError(f"No finished GWs found for season {season}.")
@@ -147,12 +212,10 @@ def load_season(season: str) -> dict:
             )
     print(f"{season}: team join key = code; finished GWs = {finished_gws}")
 
-    team_history = pd.read_csv(SUBMODULE / season / "team_history.csv")
     if set(team_history["team_code"].unique()) - set(
         teams[finished_gws[0]]["code"].astype(int).unique()
     ):
         raise RuntimeError(f"{season}: team_history codes outside teams.csv code domain.")
-    players = pd.read_csv(SUBMODULE / season / "players.csv")
     return {
         "season": season,
         "finished_gws": finished_gws,
@@ -216,8 +279,8 @@ def player_history_features(base: pd.DataFrame) -> pd.DataFrame:
             0.0,
         )
 
-    # Carry pre-deadline availability/cost signals from the x-1 snapshot only.
-    for col in ("now_cost", "status", "chance_of_playing_next_round", "selected_by_percent"):
+    # Carry pre-deadline availability from the x-1 snapshot only.
+    for col in ("status", "chance_of_playing_next_round"):
         base["prev_" + col] = grp[col].shift(1)
         base["prev_" + col] = base["prev_" + col].fillna(base[col])
     base["avail_flag"] = np.where(
@@ -225,89 +288,36 @@ def player_history_features(base: pd.DataFrame) -> pd.DataFrame:
         100.0,
         base["prev_chance_of_playing_next_round"].fillna(0.0),
     )
-    base["prev_now_cost"] = base["prev_now_cost"].astype(float)
-    base["prev_selected_by_percent"] = base["prev_selected_by_percent"].astype(float)
     return base
 
 
-def opponent_table(
-    data: dict, up_to_gw: int
-) -> tuple[pd.DataFrame, list[int]]:
-    """Season-to-date prem aggregates per team from snapshots 1..up_to_gw."""
-    frames = []
-    used: list[int] = []
-    for gw in data["finished_gws"]:
-        if gw > up_to_gw:
-            break
-        pr = finished_prem_rows(data["matches"][gw]).copy()
-        pr = pr.dropna(subset=["home_team", "away_team"])
-        pr = map_teams(pr, data["key_map"])
-        pr["gw_snap"] = gw
-        frames.append(pr)
-        used.append(gw)
-    allm = pd.concat(frames, ignore_index=True)
-    rows = []
-    for _, r in allm.iterrows():
-        rows.append({
-            "team": int(r["home_team_code"]),
-            "gf": _num(r["home_score"]), "ga": _num(r["away_score"]),
-            "xgf": _num(r["home_expected_goals_xg"]),
-            "xga": _num(r["away_expected_goals_xg"]),
-            "cs": 1 if _num(r["away_score"]) == 0 else 0,
-        })
-        rows.append({
-            "team": int(r["away_team_code"]),
-            "gf": _num(r["away_score"]), "ga": _num(r["home_score"]),
-            "xgf": _num(r["away_expected_goals_xg"]),
-            "xga": _num(r["home_expected_goals_xg"]),
-            "cs": 1 if _num(r["home_score"]) == 0 else 0,
-        })
-    t = pd.DataFrame(rows)
-    agg = t.groupby("team").agg(
-        games=("gf", "size"), gf=("gf", "sum"), ga=("ga", "sum"),
-        xgf=("xgf", "sum"), xga=("xga", "sum"), cs=("cs", "sum"),
-    )
-    agg["gf_pg"] = agg["gf"] / agg["games"]
-    agg["ga_pg"] = agg["ga"] / agg["games"]
-    agg["xgf_pg"] = agg["xgf"] / agg["games"]
-    agg["xga_pg"] = agg["xga"] / agg["games"]
-    agg["cs_rate"] = agg["cs"] / agg["games"]
-    return agg, used
+# Team form = means over each team's last FORM_WINDOW PL matches. The window
+# crosses the season start, so last season's form is the early-GW prior and
+# fades as new matches arrive; promoted teams have no PL rows (games = 0).
+FORM_WINDOW = 8
+FORM_COLS = ("gf_pg", "ga_pg", "xgf_pg", "xga_pg", "cs_rate", "games")
 
 
-STRENGTH_Z_COLS = ["elo", "strength_attack_home", "strength_attack_away",
-                   "strength_defence_home", "strength_defence_away"]
+def team_match_log(matches: dict[int, pd.DataFrame]) -> pd.DataFrame:
+    """One row per team per finished PL match: kickoff, goals and xG for/against."""
+    pr = pd.concat([finished_prem_rows(m) for m in matches.values()])
+    pr = pr.dropna(subset=["home_team", "away_team"]).drop_duplicates("match_id")
+    ko = pd.to_datetime(pr["kickoff_time"], utc=True, errors="coerce")
+    log = pd.concat([pd.DataFrame({
+        "team": pr[f"{a}_team"].astype(int), "kickoff": ko,
+        "gf": pr[f"{a}_score"], "ga": pr[f"{b}_score"],
+        "xgf": pr[f"{a}_expected_goals_xg"], "xga": pr[f"{b}_expected_goals_xg"],
+    }) for a, b in (("home", "away"), ("away", "home"))]).fillna({"gf": 0, "ga": 0, "xgf": 0, "xga": 0})
+    log["cs"] = (log["ga"] == 0).astype(int)
+    return log.dropna(subset=["kickoff"]).sort_values("kickoff", kind="stable").reset_index(drop=True)
 
 
-def zscore_strength(t: pd.DataFrame) -> pd.DataFrame:
-    """Z-score per snapshot: seasons ship elo ~1800 / strength 1000-1400 vs 1-5 scales."""
-    c = [x for x in STRENGTH_Z_COLS if x in t.columns]
-    sd = t[c].std(ddof=0).replace(0.0, 1.0).fillna(1.0)
-    t[c] = (t[c] - t[c].mean()) / sd
-    return t
-
-
-def strength_snapshot(data: dict, gw: int) -> pd.DataFrame:
-    t = data["teams"][gw].copy()
-    t["code"] = t["code"].astype(int)
-    elo_mean = t["elo"].mean()
-    if pd.isna(elo_mean):
-        # 26-27 snapshots ship blank elo: fall back to overall strength, else 0.
-        means = t[["strength_overall_home", "strength_overall_away"]].mean(axis=1)
-        t["elo"] = means.fillna(0.0)
-    else:
-        t["elo"] = t["elo"].fillna(elo_mean)
-    for c in ("strength_attack_home", "strength_attack_away",
-              "strength_defence_home", "strength_defence_away"):
-        col_mean = t[c].mean()
-        if pd.isna(col_mean) or float(col_mean) == 0.0:
-            # All-zero/blank column (26-27): fall back to overall means, else 0.
-            overall = t[["strength_overall_home", "strength_overall_away"]].mean(axis=1)
-            fill = overall.where(overall.notna() & (overall != 0), 0.0)
-            t[c] = t[c].where(t[c].notna() & (t[c] != 0), fill)
-        else:
-            t[c] = t[c].fillna(col_mean)
-    return zscore_strength(t).set_index("code")
+def rolling_form(log: pd.DataFrame, before) -> pd.DataFrame:
+    """FORM_COLS per team code over its last FORM_WINDOW matches kicked off before ``before``."""
+    g = log[log["kickoff"] < before].groupby("team").tail(FORM_WINDOW).groupby("team")
+    return pd.DataFrame({"gf_pg": g["gf"].mean(), "ga_pg": g["ga"].mean(),
+                         "xgf_pg": g["xgf"].mean(), "xga_pg": g["xga"].mean(),
+                         "cs_rate": g["cs"].mean(), "games": g.size().astype(float)})
 
 
 def rest_entries(data: dict) -> pd.DataFrame:
@@ -333,7 +343,8 @@ def rest_entries(data: dict) -> pd.DataFrame:
     return tl.sort_values(["team", "kickoff"]).reset_index(drop=True)
 
 
-def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame) -> pd.DataFrame:
+def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame,
+                  form_log: pd.DataFrame) -> pd.DataFrame:
     season = data["season"]
     snap = data["playerstats"][x]
     th = data["team_history"]
@@ -352,18 +363,25 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
         fixtures.setdefault(h, []).append({"opp": a, "home": 1, "ko": ko})
         fixtures.setdefault(a, []).append({"opp": h, "home": 0, "ko": ko})
 
-    # --- opponent aggregates through x-1 (leakage-tracked) ---
-    agg, used_gws = opponent_table(data, x - 1)
-    assert used_gws and max(used_gws) == x - 1, (
-        f"{season} GW{x}: opponent source max {max(used_gws) if used_gws else None} != x-1"
-    )
-    league_avg = agg[agg["games"] > 0][["gf_pg", "ga_pg", "xgf_pg", "xga_pg", "cs_rate", "games"]].mean()
+    round_ref = prx["kickoff_time"].min()
 
-    # --- strength from the x-1 snapshot ---
-    strength = strength_snapshot(data, x - 1)
-    league_elo = float(strength["elo"].mean())
-    league_att = float(strength[["strength_attack_home", "strength_attack_away"]].mean().mean())
-    league_def = float(strength[["strength_defence_home", "strength_defence_away"]].mean().mean())
+    # --- team form from matches kicked off before GW x ---
+    form = rolling_form(form_log, round_ref)
+    league_avg = form[form.index.isin(data["key_map"])].mean()  # this season's teams only
+    promoted = league_avg.copy()  # no PL rows yet: league mean, 0 games
+    promoted["games"] = 0.0
+    team_cache: dict[int, tuple[dict, dict]] = {}
+
+    def form_row(code: int) -> pd.Series:
+        return form.loc[code] if code in form.index else promoted
+
+    def team_feats(team: int, fix: list[dict]) -> tuple[dict, dict]:
+        """(own_*, opp_*) form features; opp_* = mean over fixtures, league mean on a blank."""
+        if team not in team_cache:
+            opp = pd.concat([form_row(f["opp"]) for f in fix], axis=1).mean(axis=1) if fix else league_avg
+            team_cache[team] = ({f"own_{c}": float(form_row(team)[c]) for c in FORM_COLS},
+                                {f"opp_{c}": float(opp[c]) for c in FORM_COLS})
+        return team_cache[team]
 
     # --- rest timeline from snapshots <= x-1 ---
     tl = timeline[timeline["snap_gw"] <= x - 1]
@@ -373,7 +391,6 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
         # int64 NANOSECONDS (source is datetime64[us, UTC]; astype(int64) would be micros).
         ns = pd.to_datetime(g["kickoff"], utc=True).dt.tz_convert("UTC").dt.tz_localize(None).astype("datetime64[ns]").astype("int64")
         team_kos[int(t)] = sorted(ns.tolist())
-    round_ref = prx["kickoff_time"].min()
 
     # --- assemble rows: every player in the GW-x snapshot ---
     hx = hist[(hist["season"] == season) & (hist["gw"] == x)].set_index("id")
@@ -384,54 +401,13 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
         h = hx.loc[pid] if pid in hx.index else None
         fix = fixtures.get(team, [])
         n_fix = len(fix)
+        own_feat, opp_feat = team_feats(team, fix)
         if n_fix:
-            opps = [f["opp"] for f in fix]
-            sub = agg.reindex(opps)
-            opp_feat = {
-                "opp_gf_pg": float(sub["gf_pg"].mean()),
-                "opp_ga_pg": float(sub["ga_pg"].mean()),
-                "opp_xgf_pg": float(sub["xgf_pg"].mean()),
-                "opp_xga_pg": float(sub["xga_pg"].mean()),
-                "opp_cs_rate": float(sub["cs_rate"].mean()),
-                "opp_games": float(sub["games"].mean()),
-            }
             home_frac = float(np.mean([f["home"] for f in fix]))
-            att, dfn, elos, oatt, odfn, oelos = [], [], [], [], [], []
-            for f in fix:
-                s_own, s_opp = strength.loc[team], strength.loc[f["opp"]]
-                side = "home" if f["home"] else "away"
-                att.append(float(s_own[f"strength_attack_{side}"]))
-                dfn.append(float(s_own[f"strength_defence_{side}"]))
-                elos.append(float(s_own["elo"]))
-                oside = "away" if f["home"] else "home"
-                oatt.append(float(s_opp[f"strength_attack_{oside}"]))
-                odfn.append(float(s_opp[f"strength_defence_{oside}"]))
-                oelos.append(float(s_opp["elo"]))
-            str_feat = {
-                "own_strength_attack": float(np.mean(att)),
-                "own_strength_defence": float(np.mean(dfn)),
-                "own_elo": float(np.mean(elos)),
-                "opp_strength_attack": float(np.mean(oatt)),
-                "opp_strength_defence": float(np.mean(odfn)),
-                "opp_elo": float(np.mean(oelos)),
-            }
             kos = [f["ko"] for f in fix if pd.notna(f["ko"])]
             x_ko = min(kos) if kos else round_ref
-        else:  # blank GW: league-average opponent features
-            opp_feat = {
-                "opp_gf_pg": float(league_avg["gf_pg"]),
-                "opp_ga_pg": float(league_avg["ga_pg"]),
-                "opp_xgf_pg": float(league_avg["xgf_pg"]),
-                "opp_xga_pg": float(league_avg["xga_pg"]),
-                "opp_cs_rate": float(league_avg["cs_rate"]),
-                "opp_games": float(league_avg["games"]),
-            }
+        else:  # blank GW
             home_frac = 0.0
-            str_feat = {
-                "own_strength_attack": league_att, "own_strength_defence": league_def,
-                "own_elo": league_elo, "opp_strength_attack": league_att,
-                "opp_strength_defence": league_def, "opp_elo": league_elo,
-            }
             x_ko = round_ref
         arr = np.array(team_kos.get(team, []), dtype=np.int64)
         x_ko_ns = int(pd.Timestamp(x_ko).as_unit("ns").value) if pd.notna(x_ko) else int(pd.Timestamp(round_ref).as_unit("ns").value)
@@ -449,10 +425,8 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
                 "avg_minutes_last5": 0.0, "minutes_last5_sum": 0.0,
                 "avg_points_last5": 0.0, "points_per_game_recomputed": 0.0,
                 **{per90_col(b): 0.0 for b in PER90_BASES},
-                "now_cost": _num(r["now_cost"]),
                 "avail_flag": 100.0 if r["status"] == "a" else _num(
                     r["chance_of_playing_next_round"]),
-                "selected_by_percent": _num(r["selected_by_percent"]),
             }
         else:
             hist_feat = {
@@ -464,9 +438,7 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
                 "avg_points_last5": _num(h["avg_points_last5"]),
                 "points_per_game_recomputed": _num(h["points_per_game_recomputed"]),
                 **{per90_col(b): _num(h[per90_col(b)]) for b in PER90_BASES},
-                "now_cost": _num(h["prev_now_cost"]),
                 "avail_flag": _num(h["avail_flag"]),
-                "selected_by_percent": _num(h["prev_selected_by_percent"]),
             }
         pos = POSITIONS.get(str(players_pos.get(pid, "")), None)
         row = {
@@ -475,7 +447,7 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
             "n_fixtures": n_fix, "is_dgw": int(n_fix == 2),
             **hist_feat,
             **{f"pos_{v}": int(pos == v) for v in ("GKP", "DEF", "MID", "FWD")},
-            **opp_feat, "home_frac": home_frac, **str_feat,
+            **opp_feat, "home_frac": home_frac, **own_feat,
             "rest_days": rest_days, "n_matches_14d": n14,
             "is_first_match": first,
             "label_points": int(r["event_points"]),
@@ -487,6 +459,7 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
 def build() -> pd.DataFrame:
     all_frames = []
     expected_counts: dict[str, int] = {}
+    prev_log: pd.DataFrame | None = None
     for season in SEASONS:
         data = load_season(season)
         base_parts = []
@@ -498,7 +471,10 @@ def build() -> pd.DataFrame:
         hist = player_history_features(base)
         timeline = rest_entries(data)
         labeled = [gw for gw in data["finished_gws"] if gw > 1]
-        frames = [build_gw_rows(data, x, hist, timeline) for x in labeled]
+        log = team_match_log(data["matches"])
+        form_log = log if prev_log is None else pd.concat([prev_log, log], ignore_index=True)
+        frames = [build_gw_rows(data, x, hist, timeline, form_log) for x in labeled]
+        prev_log = log
         season_df = pd.concat(frames, ignore_index=True)
         # build_gw_rows emits one row per GW-x snapshot player; any silent
         # drop (bad team join, fixture miss) shows up here as a count mismatch.

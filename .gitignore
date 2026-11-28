@@ -1,11 +1,18 @@
+# Build output and dependency environments (rebuilt locally)
 target/
 .venv/
+
+# Tool caches (regenerated on demand)
 __pycache__/
 .pytest_cache/
 .mypy_cache/
+
+# Generated ML data: training rows, models, caches, predictions and TensorBoard runs (rebuilt by `task ml:*`)
 data/training/
 data/models/
 data/cache/
 data/predictions/
 data/runs/
-.ai/
+
+# Go build output
+/src/api/api

@@ -275,6 +275,18 @@ def opponent_table(
     return agg, used
 
 
+STRENGTH_Z_COLS = ["elo", "strength_attack_home", "strength_attack_away",
+                   "strength_defence_home", "strength_defence_away"]
+
+
+def zscore_strength(t: pd.DataFrame) -> pd.DataFrame:
+    """Z-score per snapshot: seasons ship elo ~1800 / strength 1000-1400 vs 1-5 scales."""
+    c = [x for x in STRENGTH_Z_COLS if x in t.columns]
+    sd = t[c].std(ddof=0).replace(0.0, 1.0).fillna(1.0)
+    t[c] = (t[c] - t[c].mean()) / sd
+    return t
+
+
 def strength_snapshot(data: dict, gw: int) -> pd.DataFrame:
     t = data["teams"][gw].copy()
     t["code"] = t["code"].astype(int)
@@ -295,7 +307,7 @@ def strength_snapshot(data: dict, gw: int) -> pd.DataFrame:
             t[c] = t[c].where(t[c].notna() & (t[c] != 0), fill)
         else:
             t[c] = t[c].fillna(col_mean)
-    return t.set_index("code")
+    return zscore_strength(t).set_index("code")
 
 
 def rest_entries(data: dict) -> pd.DataFrame:

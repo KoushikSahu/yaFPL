@@ -2,12 +2,37 @@
 
 Open source tool to help you manage your Fantasy Premier League team.
 
-## TODOs
+## Prerequisites
 
-- [ ] Explore all the FPL related APIs available online
-- [ ] Train model to get expected points, expected goals and expected clean sheet chances
-- [ ] Write APIs to get the information that needs to be shown on UI
-- [ ] Write the UI
+Install [Task](https://taskfile.dev) (`go-task`). The binary is called `task`, but the package name differs per OS, because some distros ship an unrelated `task` (Taskwarrior) package.
+
+| OS | Command |
+| -- | ------- |
+| Arch Linux | `sudo pacman -S go-task` |
+| macOS (Homebrew) | `brew install go-task` |
+| Windows | `winget install Task.Task` or `scoop install task` |
+| Any Linux (snap) | `sudo snap install task --classic` |
+| Any OS with Go | `go install github.com/go-task/task/v3/cmd/task@latest` |
+| Any OS with npm | `npm install -g @go-task/cli` |
+
+Also needed: [uv](https://docs.astral.sh/uv/), Go and [Bun](https://bun.sh). Run `task --list` to list the tasks with their descriptions (`task --list-all` also shows tasks without one).
+
+## Run the app
+
+Run from the repo root. The API reads the prediction CSVs, so build the data, train the model and predict first. Rebuild the training CSV and model after any feature change; old artefacts use the old feature scales.
+
+```sh
+task ml:build-data && task ml:train -- --no-tb
+task ml:predict -- --horizon 6   # writes data/predictions/gw{N}_to_gw{M}.csv
+task api:run                     # Go API on http://127.0.0.1:8080
+task web:deps && task web:dev    # Next.js on http://localhost:3000
+```
+
+The web app reads the API from `API_URL` (default `http://127.0.0.1:8080`). `next.config.ts` sets `output: "standalone"` for a self-contained production build.
+
+`task api:test` runs the Go tests and `task web:test` runs the frontend tests. `task web:build` only makes the production build (`next build`); it does not run tests, so run `task web:test` separately.
+
+See [docs/operations.md](docs/operations.md) for how the API uses the prediction files.
 
 ## Weekly run order
 

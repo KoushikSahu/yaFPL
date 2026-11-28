@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from openfpl.model import FEATURE_COLS, TARGET_COL
-from openfpl.training_data import CUMULATIVE_STATS
+from openfpl.training_data import CUMULATIVE_STATS, zscore_strength
 
 from openfpl.predict import build_prediction_frame, rollforward_avg_last5
 
@@ -45,7 +45,8 @@ def _element(pid: int, name: str, team: int, etype: int) -> dict:
 def _bootstrap() -> dict:
     return {
         "teams": [{"id": i, "code": TEAM_CODES[i], "name": f"Team{i}",
-                   "short_name": f"T{i}"} for i in (1, 2, 3)],
+                   "short_name": f"T{i}", "strength": s, **st}
+                  for i, s, st in TEAM_STRENGTHS],
         "elements": [
             _element(11, "FwdOne", 1, 4),
             _element(12, "MidOne", 1, 3),
@@ -55,6 +56,19 @@ def _bootstrap() -> dict:
                           ((1, "Goalkeeper"), (2, "Defender"),
                            (3, "Midfielder"), (4, "Forward"))],
     }
+
+# Raw bootstrap strengths: distinct per team/side so z-scoring is observable.
+TEAM_STRENGTHS = [
+    (1, 4, {"strength_attack_home": 1100.0, "strength_attack_away": 1050.0,
+            "strength_defence_home": 1200.0, "strength_defence_away": 1150.0,
+            "strength_overall_home": 1300.0, "strength_overall_away": 1250.0}),
+    (2, 3, {"strength_attack_home": 1000.0, "strength_attack_away": 1020.0,
+            "strength_defence_home": 1250.0, "strength_defence_away": 1120.0,
+            "strength_overall_home": 1150.0, "strength_overall_away": 1100.0}),
+    (3, 2, {"strength_attack_home": 1300.0, "strength_attack_away": 1280.0,
+            "strength_defence_home": 1080.0, "strength_defence_away": 1190.0,
+            "strength_overall_home": 1400.0, "strength_overall_away": 1350.0}),
+]
 
 
 def _lives(points11: tuple[float, float] = (2.0, 5.0)) -> dict[int, dict]:
@@ -101,10 +115,40 @@ def test_rollforward_avg_last5():
     for pid in (12, 21):
         assert frozen.loc[pid, FEATURE_COLS].equals(over.loc[pid, FEATURE_COLS])
 
+def test_zscore_strength():
+    t = pd.DataFrame({"strength_attack_home": [1.0, 2.0, 6.0], "elo": [1800.0] * 3})
+    out = zscore_strength(t.copy())
+    assert out["strength_attack_home"].mean() == pytest.approx(0.0, abs=1e-9)
+    assert out["strength_attack_home"].std(ddof=0) == pytest.approx(1.0)
+    assert (out["elo"] == 0.0).all()
+
+def test_strength_columns_zscored():
+    teams = {t["code"]: t for t in _bootstrap()["teams"]}
+
+    def z(field: str) -> dict[int, float]:
+        vals = [t[field] for t in teams.values()]
+        mean = sum(vals) / len(vals)
+        sd = (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5
+        return {code: (t[field] - mean) / sd for code, t in teams.items()}
+
+    # Team 1 hosts team 2 in TARGET_GW: own = home side, opp = away side.
+    frame = build_prediction_frame(bootstrap=_bootstrap(), lives=_lives(),
+                                   fixtures_all=[_fixture(TARGET_GW, 1, 2)],
+                                   team_aux=None, target_gw=TARGET_GW).set_index("player_id")
+    assert float(frame.loc[11, "own_strength_attack"]) == pytest.approx(
+        z("strength_attack_home")[TEAM_CODES[1]])
+    assert float(frame.loc[11, "opp_strength_attack"]) == pytest.approx(
+        z("strength_attack_away")[TEAM_CODES[2]])
+    assert float(frame.loc[21, "own_strength_attack"]) == pytest.approx(
+        z("strength_attack_away")[TEAM_CODES[2]])
+    assert float(frame.loc[21, "opp_strength_defence"]) == pytest.approx(
+        z("strength_defence_home")[TEAM_CODES[1]])
+
 def test_blank_gw_row():
     frame = build_prediction_frame(bootstrap=_bootstrap(), lives=_lives(),
                                    fixtures_all=[], team_aux=None, target_gw=TARGET_GW)
     assert len(frame) == 3  # one row per player even with no fixtures
+    assert float(frame.set_index("player_id").loc[11, "now_cost"]) == pytest.approx(5.5)
     own = frame[frame["team_code"] == TEAM_CODES[1]]
     assert len(own) == 2
     assert bool((own["n_fixtures"] == 0).all())

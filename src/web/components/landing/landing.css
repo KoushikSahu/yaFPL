@@ -1,0 +1,90 @@
+@reference "../../app/globals.css";
+
+@utility landing-pill {
+  position: relative;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 999px;
+  padding: 4px;
+  backdrop-filter: blur(2px) saturate(180%);
+  box-shadow:
+    0 8px 32px rgba(31, 38, 135, 0.15),
+    inset 0 4px 20px rgba(255, 255, 255, 0.25);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow:
+      inset -10px -8px 0px -11px rgba(255, 255, 255, 0.9),
+      inset 0px -9px 0px -8px rgba(255, 255, 255, 0.7);
+    opacity: 0.5;
+    pointer-events: none;
+  }
+}
+
+@utility landing-btn {
+  position: relative;
+  z-index: 0;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(2px) saturate(180%);
+    box-shadow:
+      0 8px 32px rgba(31, 38, 135, 0.1),
+      inset 0 4px 20px rgba(255, 255, 255, 0.2);
+    z-index: -1;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow:
+      inset -10px -8px 0px -11px rgba(255, 255, 255, 0.9),
+      inset 0px -9px 0px -8px rgba(255, 255, 255, 0.7);
+    opacity: 0.5;
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  &:hover {
+    border-color: rgba(255, 255, 255, 0.95);
+  }
+
+  &:hover::before {
+    background: rgba(255, 255, 255, 0.28);
+  }
+}
+
+@utility landing-thumb {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(2px) saturate(180%);
+  box-shadow:
+    0 8px 32px rgba(31, 38, 135, 0.12),
+    inset 0 4px 16px rgba(255, 255, 255, 0.2);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow:
+      inset -10px -8px 0px -11px rgba(255, 255, 255, 0.8),
+      inset 0px -9px 0px -8px rgba(255, 255, 255, 0.6);
+    opacity: 0.45;
+    pointer-events: none;
+  }
+}

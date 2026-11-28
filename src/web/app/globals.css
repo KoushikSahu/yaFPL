@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #f5f3ef;
+  --color-surface: #fff;
+  --color-fg: #111;
+  --color-muted: rgb(17 17 17 / 0.65);
+  --color-border: rgb(17 17 17 / 0.1);
+  --color-accent: #111;
+  --color-green: #0d8a5c;
+  --font-body: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-space-grotesk), sans-serif;
+}
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+}
+body {
+  font-family: var(--font-body);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* iOS Safari zooms the page when a focused field is under 16px. Unlayered, so it beats utility font sizes. */
+@media (max-width: 1020px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

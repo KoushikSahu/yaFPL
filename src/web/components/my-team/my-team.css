@@ -1,0 +1,23 @@
+@reference "../../app/globals.css";
+
+@utility my-team-pitch {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border: 2px solid rgb(255 255 255 / 0.35);
+    border-radius: 12px;
+    pointer-events: none;
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    top: 14px;
+    bottom: 14px;
+    left: 50%;
+    width: 2px;
+    background: rgb(255 255 255 / 0.25);
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+}

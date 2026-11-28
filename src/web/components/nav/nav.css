@@ -1,0 +1,16 @@
+@reference "../../app/globals.css";
+
+@utility pc-glass-pill {
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow:
+      inset -10px -8px 0 -11px rgba(255, 255, 255, 0.9),
+      inset 0 -9px 0 -8px rgba(255, 255, 255, 0.7);
+    opacity: 0.5;
+    pointer-events: none;
+  }
+}

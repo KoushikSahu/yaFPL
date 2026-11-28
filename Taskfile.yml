@@ -2,6 +2,9 @@ version: "3"
 
 vars:
   ML_DIR: src/ml
+  API_DIR: src/api
+  WEB_DIR: src/web
+  API_ADDR: 127.0.0.1:8080
   TB_PORT: 6006
 
 tasks:
@@ -44,10 +47,46 @@ tasks:
   ml:clean:
     desc: Remove generated ML outputs + venv (keeps committed sources)
     cmds:
-      - rm -rf data/training data/models data/runs data/cache data/predictions {{.ML_DIR}}/.venv
+      - rm -rf data/training data/models data/runs data/cache {{.ML_DIR}}/.venv
       - find {{.ML_DIR}} -name __pycache__ -type d -prune -exec rm -rf {} +
 
   ml:tb:
     desc: Serve TensorBoard from latest data/runs
     cmds:
       - uv run --project {{.ML_DIR}} tensorboard --logdir data/runs --port {{.TB_PORT}}
+
+  api:run:
+    desc: Serve /api on {{.API_ADDR}}
+    dir: "{{.API_DIR}}"
+    cmds:
+      - go run . -addr {{.API_ADDR}} {{.CLI_ARGS}}
+
+  api:test:
+    desc: Run Go tests (all packages)
+    dir: "{{.API_DIR}}"
+    cmds:
+      - go test ./...
+
+  web:deps:
+    desc: Install frontend dependencies (bun install)
+    dir: "{{.WEB_DIR}}"
+    cmds:
+      - bun install
+
+  web:dev:
+    desc: Next.js dev server at http://localhost:3000
+    dir: "{{.WEB_DIR}}"
+    cmds:
+      - API_URL=http://{{.API_ADDR}} bun run dev
+
+  web:build:
+    desc: Production build of the frontend (does not run tests)
+    dir: "{{.WEB_DIR}}"
+    cmds:
+      - bun run build
+
+  web:test:
+    desc: Run frontend tests (bun test)
+    dir: "{{.WEB_DIR}}"
+    cmds:
+      - bun test

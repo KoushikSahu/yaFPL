@@ -25,7 +25,7 @@ import xgboost as xgb
 
 from openfpl import fpl_api
 from openfpl.model import FEATURE_COLS
-from openfpl.paths import CACHE_DIR, MODEL_PATH, PREDICTIONS_DIR
+from openfpl.paths import MODEL_PATH, PREDICTIONS_DIR
 from openfpl.training_data import (
     CUMULATIVE_STATS,
     FIRST_MATCH_REST_DAYS,
@@ -33,6 +33,7 @@ from openfpl.training_data import (
     POSITIONS,
     _num,
     per90_col,
+    zscore_strength,
 )
 
 MODEL_DEFAULT = MODEL_PATH  # alias kept for --model default
@@ -251,6 +252,7 @@ def _strength_table(bootstrap: dict) -> tuple[dict[int, dict[str, float]], float
             s[c] = s[c].where(s[c].notna() & (s[c] != 0), fill).fillna(0.0)
         else:
             s[c] = s[c].fillna(col_mean)
+    s = zscore_strength(s)
     att = [c for c in STRENGTH_COLS if "attack" in c]
     dfn = [c for c in STRENGTH_COLS if "defence" in c]
     league_att = float(s[att].mean().mean()) if att else 0.0
@@ -437,7 +439,7 @@ def build_prediction_frame(
             code = id_to_code.get(int(e.get("team")), int(e.get("team_code", 0)))
         except (TypeError, ValueError):
             code = 0
-        cost = _num(e.get("now_cost"))
+        cost = _num(e.get("now_cost")) / 10  # API tenths -> £m (training scale)
         avail = 100.0 if e.get("status") == "a" else _num(e.get("chance_of_playing_next_round"))
         selected = _num(e.get("selected_by_percent"))
         hist = (_history_from_values(per_gw[pid], cost, avail, selected)
@@ -558,7 +560,7 @@ def main() -> None:
         args = parser.parse_args()
         if args.horizon is not None and args.horizon < 1:
             raise RuntimeError("--horizon must be >= 1")
-        bootstrap = fpl_api.get_bootstrap(CACHE_DIR)
+        bootstrap = fpl_api.get_bootstrap()
         gw = args.gameweek if args.gameweek is not None else fpl_api.resolve_next_gw(bootstrap)
         horizon = args.horizon if args.horizon is not None else max(1, LAST_GW - gw + 1)
         if not Path(args.model).exists():

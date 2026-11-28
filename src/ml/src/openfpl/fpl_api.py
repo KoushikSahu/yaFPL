@@ -5,13 +5,11 @@ Run: ``uv run python -m openfpl.fpl_api`` (from src/ml, needs network).
 
 from __future__ import annotations
 
-import datetime
 import json
 import logging
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 from openfpl.paths import CACHE_DIR
 
@@ -40,10 +38,9 @@ def _get_json(path: str, *, tries: int = 3, backoff_s: float = 1.0) -> dict | li
     raise RuntimeError(f"GET {url} failed after {tries} tries: {last}")
 
 
-def get_bootstrap(cache: Path | None = None) -> dict:
-    """GET /bootstrap-static/, cache raw JSON, return parsed."""
-    if cache is None:
-        cache = CACHE_DIR / f"bootstrap_{datetime.date.today().isoformat()}.json"
+def get_bootstrap() -> dict:
+    """GET /bootstrap-static/, overwrite the latest-snapshot cache file, return parsed."""
+    cache = CACHE_DIR / "bootstrap.json"
     data = _get_json("/bootstrap-static/")
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(data), encoding="utf-8")

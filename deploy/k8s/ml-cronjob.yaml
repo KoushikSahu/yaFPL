@@ -31,7 +31,7 @@ spec:
           initContainers:
             - name: ml-job
               image: ghcr.io/koushiksahu/yafpl-ml:latest
-              command: ["sh", "/app/src/ml/job.sh"]
+              command: ["bash", "/app/src/ml/job.sh"]
               volumeMounts:
                 - name: data
                   mountPath: /app/data

@@ -16,5 +16,3 @@ data/runs/
 
 # Go build output
 /src/api/api
-.ai/
-design/

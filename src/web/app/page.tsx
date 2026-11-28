@@ -61,11 +61,11 @@ export default async function LandingPage() {
 
   return (
     <div className="fixed inset-0 z-[1] flex flex-col">
-      <div className="absolute inset-0 bg-[url('/assets/openfpl-bg.webp')] bg-no-repeat shadow-[inset_0_0_80px_50px_#f5f3ef] [background-position:center] [background-size:auto] after:absolute after:inset-0 after:bg-[rgba(245,243,239,0.18)] after:content-['']" />
+      <div className="absolute inset-0 bg-[url('/assets/yafpl-bg.webp')] bg-no-repeat shadow-[inset_0_0_80px_50px_#f5f3ef] [background-position:center] [background-size:auto] after:absolute after:inset-0 after:bg-[rgba(245,243,239,0.18)] after:content-['']" />
 
       <div className="relative z-[2] flex h-full flex-col px-[60px] pt-9 pb-10 max-[599px]:px-7 max-[599px]:pt-6 max-[599px]:pb-7">
         <nav className="relative z-[100] mb-auto flex items-center justify-between">
-          <div className="font-display text-[24px] font-bold tracking-[-0.01em] text-fg">OpenFPL</div>
+          <div className="font-display text-[24px] font-bold tracking-[-0.01em] text-fg">yaFPL</div>
           <div className="landing-pill hidden items-center min-[860px]:flex">
             <Link href="/" className={`${LINK} ${ACTIVE}`}>Home</Link>
             <Link href="/players" className={LINK}>Players</Link>

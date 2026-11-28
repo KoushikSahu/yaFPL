@@ -1,4 +1,4 @@
-// Command api serves OpenFPL page data (/api/landing, /api/players, /api/stats) built from
+// Command api serves yaFPL page data (/api/landing, /api/players, /api/stats) built from
 // the FPL API and the predictions CSVs.
 package main
 

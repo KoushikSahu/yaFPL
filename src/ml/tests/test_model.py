@@ -9,12 +9,12 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from openfpl.model import FEATURE_COLS, TARGET_COL
-from openfpl.training_data import CUMULATIVE_STATS, zscore_strength
+from yafpl.model import FEATURE_COLS, TARGET_COL
+from yafpl.training_data import CUMULATIVE_STATS, zscore_strength
 
-from openfpl.predict import build_prediction_frame, rollforward_avg_last5
+from yafpl.predict import build_prediction_frame, rollforward_avg_last5
 
-from openfpl.paths import TRAINING_CSV as OUT
+from yafpl.paths import TRAINING_CSV as OUT
 needs_csv = pytest.mark.skipif(not OUT.exists(), reason="run training_data.build() first")
 
 IDENTITY_COLS = ["season", "player_id", "web_name", "gw", "team_code"]
@@ -185,7 +185,7 @@ def test_train_tensorboard_logging_and_gate(tmp_path, monkeypatch):
     import numpy as np
     import xgboost as xgb
 
-    from openfpl.model import train
+    from yafpl.model import train
 
     rng = np.random.default_rng(0)
     i_avg = FEATURE_COLS.index("avg_points_last5")

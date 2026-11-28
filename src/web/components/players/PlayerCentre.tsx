@@ -123,7 +123,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
             {data ? `FPL ${data.season} · Gameweek ${data.gw}` : "FPL"}
           </span>
           <h1 className="font-display font-bold text-[28px] leading-[1.1] tracking-[-0.02em] text-fg">Player Centre</h1>
-          <p className="basis-full text-base leading-[1.6] text-muted max-w-[62ch]">Every Premier League player as its own card — price, total points, form and ownership, plus the last three games, the next five fixtures, and one OpenFPL Meta rating to guide picks.</p>
+          <p className="basis-full text-base leading-[1.6] text-muted max-w-[62ch]">Every Premier League player as its own card — price, total points, form and ownership, plus the last three games, the next five fixtures, and one yaFPL Meta rating to guide picks.</p>
         </div>
 
         <div inert={filtersOpen} className="flex-none flex flex-wrap gap-3 items-center bg-white border border-border rounded-[14px] p-3 mb-3">

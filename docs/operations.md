@@ -1,6 +1,6 @@
 # Operations
 
-Running and deploying OpenFPL. Add new operational notes here as sections.
+Running and deploying yaFPL. Add new operational notes here as sections.
 
 ## Prediction files
 

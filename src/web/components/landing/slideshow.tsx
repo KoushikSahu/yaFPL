@@ -54,7 +54,7 @@ export function Slideshow({ thumbs }: { thumbs: ReactNode }) {
           }}
         >
           <h1 className="font-display text-[clamp(48px,6vw,80px)] leading-[1.05] font-bold tracking-[-0.02em] text-fg uppercase max-[599px]:text-[clamp(36px,10vw,52px)]">
-            OpenFPL
+            yaFPL
           </h1>
           <div className="flex items-start gap-8">
             <div className="relative flex flex-col items-center gap-12 pt-2 before:absolute before:top-2 before:bottom-2 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-[rgba(17,17,17,0.2)] before:content-[''] max-[599px]:hidden">
@@ -142,7 +142,7 @@ export function Slideshow({ thumbs }: { thumbs: ReactNode }) {
         </div>
         <div className="flex items-center gap-5">
           <a
-            href="https://github.com/KoushikSahu/openfpl"
+            href="https://github.com/KoushikSahu/yafpl"
             aria-label="GitHub"
             target="_blank"
             rel="noopener noreferrer"

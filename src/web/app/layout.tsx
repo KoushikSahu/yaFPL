@@ -6,7 +6,7 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"], weight: ["40
 const grotesk = Space_Grotesk({ variable: "--font-space-grotesk", subsets: ["latin"], weight: ["500", "600", "700"] });
 
 export const metadata: Metadata = {
-  title: { default: "OpenFPL", template: "%s · OpenFPL" },
+  title: { default: "yaFPL", template: "%s · yaFPL" },
   description: "Fantasy Premier League expected-points tools",
 };
 

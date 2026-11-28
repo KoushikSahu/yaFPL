@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from openfpl.training_data import (
+from yafpl.training_data import (
     REQUIRED_PLAYERSTAT_COLS,
     finished_prem_rows,
     gw_dir,
@@ -50,7 +50,7 @@ def test_team_key_covers_gw1_prem_values():
         assert vals <= set(key_map)
 
 
-from openfpl.paths import TRAINING_CSV as OUT
+from yafpl.paths import TRAINING_CSV as OUT
 needs_csv = pytest.mark.skipif(not OUT.exists(), reason="run build() first")
 
 

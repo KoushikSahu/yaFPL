@@ -12,7 +12,7 @@ import (
 
 const (
 	fplBase      = "https://fantasy.premierleague.com/api"
-	fplUserAgent = "Mozilla/5.0 (openfpl)"
+	fplUserAgent = "Mozilla/5.0 (yafpl)"
 	fetchTries   = 3
 	fetchBackoff = time.Second
 )

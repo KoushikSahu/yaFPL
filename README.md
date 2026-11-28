@@ -1,6 +1,6 @@
-# OpenFPL
+# yaFPL
 
-Open source tool to help you manage your Fantasy Premier League team.
+yaFPL = "Yet another FPL". Open source tool to help you manage your Fantasy Premier League team.
 
 ## Prerequisites
 
@@ -40,9 +40,9 @@ All commands below run from the ML project at `src/ml`.
 
 | Step | Command | Flags |
 | ---- | ------- | ----- |
-| 1. Build training rows | `uv run python -m openfpl.training_data` | none |
-| 2. Train xP regressor | `uv run python -m openfpl.model` | `--append-csv <gw-rows>`: append new labeled rows to the training CSV before training; `--warm-start <model.json>`: continue from a previous artifact (fewer rounds) instead of a cold train; `--tb-dir <dir>`: TensorBoard run dir (default `data/runs/xp_<UTC timestamp>`); `--no-tb`: disable TensorBoard logging |
-| 3. Predict upcoming GWs | `uv run python -m openfpl.predict` | `--gameweek N`: first GW to predict (default: next GW from the FPL API); `--horizon K`: number of GWs to predict (default: through GW38); `--season LABEL`: log-only label for the run; `--model PATH`: model artifact (default `data/models/xgb_xp.json`); `--out DIR`: output directory for the prediction CSV |
+| 1. Build training rows | `uv run python -m yafpl.training_data` | none |
+| 2. Train xP regressor | `uv run python -m yafpl.model` | `--append-csv <gw-rows>`: append new labeled rows to the training CSV before training; `--warm-start <model.json>`: continue from a previous artifact (fewer rounds) instead of a cold train; `--tb-dir <dir>`: TensorBoard run dir (default `data/runs/xp_<UTC timestamp>`); `--no-tb`: disable TensorBoard logging |
+| 3. Predict upcoming GWs | `uv run python -m yafpl.predict` | `--gameweek N`: first GW to predict (default: next GW from the FPL API); `--horizon K`: number of GWs to predict (default: through GW38); `--season LABEL`: log-only label for the run; `--model PATH`: model artifact (default `data/models/xgb_xp.json`); `--out DIR`: output directory for the prediction CSV |
 
 ## TensorBoard
 

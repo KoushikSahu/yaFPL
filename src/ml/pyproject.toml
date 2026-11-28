@@ -1,5 +1,5 @@
 [project]
-name = "openfpl"
+name = "yafpl"
 version = "0.1.0"
 description = "Add your description here"
 authors = [
@@ -12,7 +12,7 @@ dependencies = [
     "tensorboardX>=2.6",
 ]
 [project.scripts]
-openfpl = "openfpl:main"
+yafpl = "yafpl:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

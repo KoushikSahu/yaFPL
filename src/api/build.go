@@ -61,7 +61,7 @@ type Player struct {
 	Pts    int         `json:"pts"`    // season total points
 	Form   float64     `json:"form"`   // FPL's recent-form figure
 	Own    float64     `json:"own"`    // percent of managers owning the player
-	Meta   float64     `json:"meta"`   // OpenFPL rating, 0..10; see metaRating
+	Meta   float64     `json:"meta"`   // yaFPL rating, 0..10; see metaRating
 	Fit    bool        `json:"fit"`    // available to play
 	Colour string      `json:"colour"` // club colour, hex
 	Last   []LastGame  `json:"last"`   // last 3 played games, oldest first

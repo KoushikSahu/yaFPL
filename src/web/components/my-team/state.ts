@@ -1,6 +1,6 @@
 import type { Player, Pos } from "@/lib/types";
 
-export const STORAGE_KEY = "openfpl.myteam.v1";
+export const STORAGE_KEY = "yafpl.myteam.v1";
 const BUDGET = 100;
 export const QUOTA: Record<Pos, number> = { GKP: 2, DEF: 5, MID: 5, FWD: 3 };
 export const POSITIONS: Pos[] = ["GKP", "DEF", "MID", "FWD"];

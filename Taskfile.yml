@@ -6,6 +6,8 @@ vars:
   WEB_DIR: src/web
   API_ADDR: 127.0.0.1:8080
   TB_PORT: 6006
+  K8S_DIR: deploy/k8s
+  GHCR: ghcr.io/koushiksahu
 
 tasks:
   ml:deps:
@@ -47,7 +49,7 @@ tasks:
   ml:clean:
     desc: Remove generated ML outputs + venv (keeps committed sources)
     cmds:
-      - rm -rf data/training data/models data/runs data/cache {{.ML_DIR}}/.venv
+      - rm -rf data/training data/models data/runs {{.ML_DIR}}/.venv
       - find {{.ML_DIR}} -name __pycache__ -type d -prune -exec rm -rf {} +
 
   ml:tb:
@@ -90,3 +92,23 @@ tasks:
     dir: "{{.WEB_DIR}}"
     cmds:
       - bun test
+
+  k8s:deploy:
+    desc: Pin image tags to TAG (git SHA) and apply deploy/k8s to the cluster
+    requires:
+      vars: [TAG]
+    dir: "{{.K8S_DIR}}"
+    cmds:
+      - kustomize edit set image {{.GHCR}}/yafpl-api:{{.TAG}} {{.GHCR}}/yafpl-web:{{.TAG}} {{.GHCR}}/yafpl-ml:{{.TAG}}
+      - kubectl apply -k .
+
+  k8s:seed:
+    desc: One-time upload of local predictions to blob (keeps mtimes); needs STORAGE_ACCOUNT and az login
+    requires:
+      vars: [STORAGE_ACCOUNT]
+    env:
+      RCLONE_CONFIG_AZ_TYPE: azureblob
+      RCLONE_CONFIG_AZ_ACCOUNT: "{{.STORAGE_ACCOUNT}}"
+      RCLONE_CONFIG_AZ_USE_AZ: "true"
+    cmds:
+      - rclone copy data/predictions az:predictions --include 'gw*_to_gw*.csv'

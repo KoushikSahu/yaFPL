@@ -1,0 +1,142 @@
+# API pod: init copies predictions from blob into a shared emptyDir; the sidecar re-copies every 5 min.
+# Both use rclone `copy` (never `sync`), so blob history is never deleted by this path.
+# rclone keeps the file mtime in blob metadata; the API depends on it (see plan, "The mtime contract").
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: yafpl
+  labels:
+    app: api
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: predictions-init
+          image: rclone/rclone:1.76.0
+          command: ["rclone", "copy", "az:predictions", "/data/predictions", "--include", "gw*_to_gw*.csv"]
+          envFrom:
+            - configMapRef:
+                name: rclone
+          env:
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: predictions
+              mountPath: /data/predictions
+            - name: tmp
+              mountPath: /tmp
+          securityContext: &rcloneSecurity
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: api
+          image: ghcr.io/koushiksahu/yafpl-api:latest
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PREDICTIONS_DIR
+              value: /data/predictions
+            - name: CACHE_TTL
+              value: 10m
+          volumeMounts:
+            - name: predictions
+              mountPath: /data/predictions
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+        - name: predictions-sync
+          image: rclone/rclone:1.76.0
+          command:
+            - sh
+            - -c
+            - "while true; do rclone copy az:predictions /data/predictions --include 'gw*_to_gw*.csv' || echo 'sync failed'; sleep 300; done"
+          envFrom:
+            - configMapRef:
+                name: rclone
+          env:
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: predictions
+              mountPath: /data/predictions
+            - name: tmp
+              mountPath: /tmp
+          securityContext: *rcloneSecurity
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+      volumes:
+        - name: predictions
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: yafpl
+  labels:
+    app: api
+spec:
+  type: ClusterIP
+  selector:
+    app: api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

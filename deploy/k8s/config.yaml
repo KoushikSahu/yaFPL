@@ -1,0 +1,11 @@
+# rclone remote "az" for Azure Blob. Auth: VM managed identity via IMDS (RCLONE_CONFIG_AZ_ENV_AUTH).
+# No secrets here. The storage account name is a placeholder filled in per deployment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rclone
+  namespace: yafpl
+data:
+  RCLONE_CONFIG_AZ_TYPE: azureblob
+  RCLONE_CONFIG_AZ_ACCOUNT: yafplstorage
+  RCLONE_CONFIG_AZ_ENV_AUTH: "true"

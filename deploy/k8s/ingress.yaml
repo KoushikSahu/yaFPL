@@ -1,0 +1,38 @@
+# Traefik (bundled with k3s) on the VM's public IP. HTTP is redirected to HTTPS by the middleware.
+# The cert-manager HTTP-01 challenge ingress is created separately without this middleware,
+# so Let's Encrypt can reach the challenge over plain HTTP.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: https-redirect
+  namespace: yafpl
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: yafpl
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.middlewares: yafpl-https-redirect@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - "yafpl.centralindia.cloudapp.azure.com"
+      secretName: web-tls
+  rules:
+    - host: "yafpl.centralindia.cloudapp.azure.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 3000

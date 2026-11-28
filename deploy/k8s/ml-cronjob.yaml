@@ -1,0 +1,81 @@
+# Daily ML job. Schedule is UTC (kube-controller-manager default on k3s).
+# Init container trains and predicts into the shared emptyDir /app/data; the main container uploads
+# /app/data/predictions to blob. It runs only if the init container succeeds (a failed gate fails the job).
+# Memory: request 1.5Gi / limit 2.5Gi is a PLACEHOLDER. Set both to the measured peak (Phase 1b) before deploy.
+# Pod request = max(init, sum of main containers), so the pod requests 1.5Gi.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ml
+  namespace: yafpl
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: ml
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: ml-job
+              image: ghcr.io/koushiksahu/yafpl-ml:latest
+              command: ["sh", "/app/src/ml/job.sh"]
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1536Mi # PLACEHOLDER: tune to measured peak
+                limits:
+                  cpu: "2"
+                  memory: 2560Mi # PLACEHOLDER: tune to measured peak
+          containers:
+            - name: predictions-upload
+              image: rclone/rclone:1.76.0
+              command: ["rclone", "copy", "/app/data/predictions", "az:predictions"]
+              envFrom:
+                - configMapRef:
+                    name: rclone
+              env:
+                - name: HOME
+                  value: /tmp
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 500m
+                  memory: 128Mi
+          volumes:
+            - name: data
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

@@ -11,8 +11,6 @@ import time
 import urllib.error
 import urllib.request
 
-from yafpl.paths import CACHE_DIR
-
 BASE = "https://fantasy.premierleague.com/api"
 HEADERS = {"User-Agent": "Mozilla/5.0 (yafpl)"}
 
@@ -39,12 +37,8 @@ def _get_json(path: str, *, tries: int = 3, backoff_s: float = 1.0) -> dict | li
 
 
 def get_bootstrap() -> dict:
-    """GET /bootstrap-static/, overwrite the latest-snapshot cache file, return parsed."""
-    cache = CACHE_DIR / "bootstrap.json"
-    data = _get_json("/bootstrap-static/")
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(data), encoding="utf-8")
-    return data
+    """GET /bootstrap-static/, return parsed JSON."""
+    return _get_json("/bootstrap-static/")  # type: ignore[return-value]
 
 
 def get_event_live(gw: int) -> dict:

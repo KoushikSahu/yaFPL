@@ -10,3 +10,102 @@ Running and deploying yaFPL. Add new operational notes here as sections.
 - `GET /api/stats` compares xP with actual points for each finished GW, plus the ongoing GW as a partial week (teams with a finished fixture only). It uses the CSV made *before* each GW, so keep past `gw*_to_gw*.csv` files. The error history grows only from the files you keep.
 
 `data/predictions/` is git-ignored, so the files are runtime data, not source.
+
+## Kubernetes on Azure
+
+Plan and rationale: `.ai/plans/k8s-azure-deployment.md`. Target: `web`, `api` and the daily `ml` CronJob on one k3s node (Standard_B2als_v2, `centralindia`, ~$24/month) in resource group `yafpl`.
+
+- **Architecture.** Traefik (k3s) terminates TLS (cert-manager, Let's Encrypt) and routes to `web:3000`. `web` calls `api:8080` (ClusterIP only). The `api` pod runs an rclone init container and a 5-minute rclone sidecar that copy `predictions` from blob into an `emptyDir`. The `ml` CronJob (03:00 UTC) builds its data in an `emptyDir`, then uploads predictions to blob.
+- **State.** Only the prediction CSVs are state, kept in the blob container `predictions` (soft delete on). Everything else is rebuilt. Blob access uses the VM managed identity via IMDS; no keys in git. rclone copies keep file mtimes, which the API needs; do not upload with `az storage blob upload`.
+- **Images.** `ghcr.io/koushiksahu/yafpl-{api,web,ml}:<git sha>`, built by `.github/workflows/images.yml` on pushes to `master` that touch `src/**`. Packages must be public.
+
+### Provision (Phase 2, by hand)
+
+```bash
+az account set --subscription "Visual Studio Enterprise Subscription"
+az vm list-skus -l centralindia --size Standard_B2als_v2 --query '[].restrictions'   # expect []
+az vm list-usage -l centralindia -o table | grep -i basv2                            # limit >= 2
+```
+
+```bash
+RG=yafpl LOC=centralindia SA=<unique> DNS=<label> ADMIN_IP=<your-ip>
+az group create -n $RG -l $LOC
+az storage account create -g $RG -n $SA -l $LOC --sku Standard_LRS --kind StorageV2 \
+  --access-tier Hot --allow-blob-public-access false --min-tls-version TLS1_2
+az storage account blob-service-properties update -g $RG --account-name $SA \
+  --enable-delete-retention true --delete-retention-days 7
+SA_ID=$(az storage account show -g $RG -n $SA --query id -o tsv)
+az storage container create --account-name $SA -n predictions --auth-mode key
+az network public-ip create -g $RG -n yafpl-ip --sku Standard --allocation-method Static --dns-name $DNS
+az network nsg create -g $RG -n yafpl-nsg
+az network nsg rule create -g $RG --nsg-name yafpl-nsg -n web --priority 100 \
+  --protocol Tcp --access Allow --destination-port-ranges 80 443
+az network nsg rule create -g $RG --nsg-name yafpl-nsg -n ssh --priority 110 \
+  --protocol Tcp --access Allow --destination-port-ranges 22 --source-address-prefixes $ADMIN_IP/32
+az vm create -g $RG -n yafpl-vm --image Ubuntu2404 --size Standard_B2als_v2 \
+  --storage-sku StandardSSD_LRS --os-disk-size-gb 32 --admin-username azureuser --generate-ssh-keys \
+  --public-ip-address yafpl-ip --nsg yafpl-nsg --assign-identity '[system]'
+VM_ID=$(az vm show -g $RG -n yafpl-vm --query identity.principalId -o tsv)
+az role assignment create --assignee-object-id $VM_ID --assignee-principal-type ServicePrincipal \
+  --role "Storage Blob Data Contributor" --scope $SA_ID
+ME=$(az ad signed-in-user show --query id -o tsv)   # for the Phase 3 seed
+az role assignment create --assignee-object-id $ME --assignee-principal-type User \
+  --role "Storage Blob Data Contributor" --scope $SA_ID
+```
+
+No NSG rule for 6443: the Kubernetes API is never public. Create a budget alert in the portal (Cost Management → Budgets, $30/month, alerts at 80% and 100%).
+
+On the VM (`ssh azureuser@<label>.centralindia.cloudapp.azure.com`), install k3s and cert-manager with pinned versions:
+
+```bash
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<pinned> sh -s - \
+  --disable metrics-server --disable local-storage --write-kubeconfig-mode 600
+sudo k3s kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/<pinned>/cert-manager.yaml
+```
+
+To use `kubectl` from this machine, copy `/etc/rancher/k3s/k3s.yaml`, set `server:` to `https://127.0.0.1:6443`, and run `ssh -L 6443:127.0.0.1:6443 azureuser@<label>.centralindia.cloudapp.azure.com`.
+
+### Seed history (once)
+
+Upload the local prediction history with mtimes kept (uses your `az login`):
+
+```bash
+STORAGE_ACCOUNT=<storage-account> task k8s:seed
+```
+
+### Deploy
+
+Make the three GHCR packages public after the first CI push, then deploy a SHA:
+
+```bash
+task k8s:deploy TAG=<sha>
+kubectl -n yafpl create job --from=cronjob/ml ml-manual   # optional: run the ML job once
+```
+
+`k8s:deploy` runs `kustomize edit set image` in `deploy/k8s` (this changes `kustomization.yaml`; commit it if you want the tag in git) and then `kubectl apply -k deploy/k8s`. CI does not deploy: the cluster API is not public.
+
+### Teardown
+
+Never run `az group delete -n yafpl`: it deletes the storage account and the prediction history. To stop compute spend, delete the VM resources one by one and keep the storage account:
+
+```bash
+az vm delete -g $RG -n yafpl-vm --yes
+az disk delete -g $RG -n <os-disk-name> --yes
+az network nic delete -g $RG -n <nic-name>
+az network public-ip delete -g $RG -n yafpl-ip
+az network nsg delete -g $RG -n yafpl-nsg
+```
+
+To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk keep costing ~$6.30/month, and `az vm start` resumes k3s and the manifests. Re-creating after a delete uses the provision commands above (skip the storage account and seed steps) and then deploy; no re-seed is needed.
+
+### Cost controls
+
+- Budget alert at $30/month (see above).
+- Do not enable Container Insights, Managed Prometheus or Defender for Containers; Log Analytics ingestion would cost more than the node.
+- Expected cost: ~$0.80/day once running.
+
+### k3s upkeep
+
+- Roughly 30 minutes a month: bump the pinned `INSTALL_K3S_VERSION` (re-run the install command on the VM, then `kubectl get nodes`), and bump cert-manager a few times a year.
+- Patch releases roughly monthly; one minor upgrade at least once a year. Do not skip minors.
+- OS security patches are automatic (`unattended-upgrades`); reboot by hand for kernel updates. A reboot takes the site down for 1-2 minutes.

@@ -7,10 +7,9 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 
-# Generated ML data: training rows, models, caches, predictions and TensorBoard runs (rebuilt by `task ml:*`)
+# Generated ML data: training rows, models, predictions and TensorBoard runs (rebuilt by `task ml:*`)
 data/training/
 data/models/
-data/cache/
 data/predictions/
 data/runs/
 

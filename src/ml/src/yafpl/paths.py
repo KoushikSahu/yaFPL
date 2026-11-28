@@ -16,7 +16,6 @@ ML_ROOT = Path(__file__).resolve().parents[2]  # ml/ project dir
 REPO_ROOT = Path(__file__).resolve().parents[4]  # repo root
 
 DATA_DIR = REPO_ROOT / "data"
-CACHE_DIR = DATA_DIR / "cache"
 TRAINING_CSV = DATA_DIR / "training" / "xp_training.csv"
 MODEL_PATH = DATA_DIR / "models" / "xgb_xp.json"
 PREDICTIONS_DIR = DATA_DIR / "predictions"

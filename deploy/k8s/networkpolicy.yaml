@@ -1,0 +1,19 @@
+# Blocks the web pods from reaching Azure IMDS (managed-identity tokens); all other egress is allowed.
+# k3s's built-in network policy controller (kube-router) enforces this.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-egress
+  namespace: yafpl
+spec:
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32

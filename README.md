@@ -34,6 +34,8 @@ The web app reads the API from `API_URL` (default `http://127.0.0.1:8080`). `nex
 
 See [docs/operations.md](docs/operations.md) for how the API uses the prediction files.
 
+Deploying to Kubernetes on Azure: see [docs/operations.md](docs/operations.md#kubernetes-on-azure).
+
 ## Weekly run order
 
 All commands below run from the ML project at `src/ml`.

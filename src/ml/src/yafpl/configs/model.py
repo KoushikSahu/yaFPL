@@ -30,11 +30,8 @@ HYPERPARAMS: dict = {
 # first. 800 is generous headroom for the eta=0.05 learning rate.
 N_ESTIMATORS = 800
 # Stop adding trees when validation RMSE has not improved for 50 rounds; the
-# kept model is truncated to the best iteration (see model.train).
+# best round count is kept and reused for the final refit (see model.train).
 EARLY_STOPPING_ROUNDS = 50
-# Weekly refit starting from the previous artifact needs far fewer rounds than
-# a cold train: the trees already encode history, 200 rounds adapt to new GWs.
-WARM_START_ROUNDS = 200
-# A single GW has ~600 player rows; below 300 the validation RMSE is too noisy
-# to trust, so fall back to the last 3 GWs of the latest season.
+# A single GW has ~600 player rows; below 300 the RMSE is too noisy to trust,
+# so the val and test windows each grow back over earlier GWs to reach it.
 MIN_VAL_ROWS = 300

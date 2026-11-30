@@ -34,11 +34,11 @@ tasks:
     cmds:
       - uv run python -m yafpl.model {{.CLI_ARGS}}
 
-  ml:train:warm:
-    desc: Weekly refit from previous artifact (needs APPEND_CSV=<new-rows>)
+  ml:train:append:
+    desc: Weekly cold retrain after appending new rows (needs APPEND_CSV=<new-rows>)
     dir: "{{.ML_DIR}}"
     cmds:
-      - uv run python -m yafpl.model --append-csv {{.APPEND_CSV}} --warm-start {{.CLI_ARGS}}
+      - uv run python -m yafpl.model --append-csv {{.APPEND_CSV}} {{.CLI_ARGS}}
 
   ml:predict:
     desc: Predict upcoming GWs (pass CLI_ARGS='--gameweek N --horizon K')

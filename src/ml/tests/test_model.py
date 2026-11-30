@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from yafpl.model import FEATURE_COLS, TARGET_COL
-from yafpl.training_data import CUMULATIVE_STATS
+from yafpl.training_data import CUMULATIVE_STATS, FORM_COLS
 
 from yafpl.predict import build_prediction_frame, rollforward_avg_last5
 
@@ -70,12 +70,21 @@ def _lives(points11: tuple[float, float] = (2.0, 5.0)) -> dict[int, dict]:
     return lives
 
 
-def _fixture(event: int, home: int, away: int) -> dict:
+def _fixture(event: int, home: int, away: int, ko: str = "2026-08-23T14:00:00Z") -> dict:
     return {
         "event": event, "team_h": home, "team_a": away,
         "team_h_difficulty": 3, "team_a_difficulty": 3,
-        "kickoff_time": "2026-08-23T14:00:00Z", "finished": False, "pulse_id": 0,
+        "kickoff_time": ko, "finished": False, "pulse_id": 0,
     }
+
+
+def _aux(kickoffs: dict[int, list[str]] | None = None) -> pd.DataFrame:
+    """Synthetic team_aux: equal form for every team, optional played kickoffs."""
+    kickoffs = kickoffs or {}
+    return pd.DataFrame([{
+        "code": code, **{c: 1.0 for c in FORM_COLS}, "games": 8.0,
+        "kickoffs": sorted(pd.Timestamp(k).value for k in kickoffs.get(code, [])),
+    } for code in TEAM_CODES.values()]).set_index("code")
 
 
 @needs_csv
@@ -89,7 +98,7 @@ def test_rollforward_avg_last5():
     assert rollforward_avg_last5([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [7.0]) == pytest.approx(5.0)
 
     kwargs = {"bootstrap": _bootstrap(), "lives": _lives(),
-              "fixtures_all": [], "team_aux": None, "target_gw": TARGET_GW}
+              "fixtures_all": [], "team_aux": _aux(), "target_gw": TARGET_GW}
     frozen = build_prediction_frame(**kwargs).set_index("player_id")
     rolled = rollforward_avg_last5([2.0, 5.0], [4.0, 6.0])
     over = build_prediction_frame(**kwargs,
@@ -102,7 +111,7 @@ def test_rollforward_avg_last5():
 
 def test_blank_gw_row():
     frame = build_prediction_frame(bootstrap=_bootstrap(), lives=_lives(),
-                                   fixtures_all=[], team_aux=None, target_gw=TARGET_GW)
+                                   fixtures_all=[], team_aux=_aux(), target_gw=TARGET_GW)
     assert len(frame) == 3  # one row per player even with no fixtures
     own = frame[frame["team_code"] == TEAM_CODES[1]]
     assert len(own) == 2
@@ -119,7 +128,7 @@ def test_blank_gw_row():
 def test_dgw_single_row():
     fixtures = [_fixture(TARGET_GW, 1, 2), _fixture(TARGET_GW, 3, 1)]
     frame = build_prediction_frame(bootstrap=_bootstrap(), lives=_lives(),
-                                   fixtures_all=fixtures, team_aux=None,
+                                   fixtures_all=fixtures, team_aux=_aux(),
                                    target_gw=TARGET_GW)
     assert len(frame) == 3  # DGW stays one row per player, no join fan-out
     dgw = frame[frame["team_code"] == TEAM_CODES[1]]
@@ -132,6 +141,27 @@ def test_dgw_single_row():
     assert int(sgw["n_fixtures"].iloc[0]) == 1
     assert int(sgw["is_dgw"].iloc[0]) == 0
 
+def test_rest_uses_target_kickoff_and_cup_matches():
+    """Rest counts back from the team's own target kickoff, over earlier PL
+    fixtures and the all-competition kickoffs in team_aux."""
+    fixtures = [_fixture(TARGET_GW - 1, 1, 2, "2026-08-16T14:00:00Z"),
+                _fixture(TARGET_GW, 1, 2, "2026-08-23T14:00:00Z")]
+    aux = _aux({TEAM_CODES[1]: ["2026-08-20T19:00:00Z"]})  # midweek cup match
+    frame = build_prediction_frame(bootstrap=_bootstrap(), lives=_lives(), fixtures_all=fixtures,
+                                   team_aux=aux, target_gw=TARGET_GW).set_index("team_code")
+    t1, t2 = frame.loc[TEAM_CODES[1]].iloc[0], frame.loc[TEAM_CODES[2]]
+    assert t1["rest_days"] == pytest.approx(2 + 19 / 24)
+    assert (int(t1["n_matches_14d"]), int(t1["is_first_match"])) == (2, 0)
+    assert t2["rest_days"] == pytest.approx(7.0)
+    assert int(t2["n_matches_14d"]) == 1
+
+
+def test_team_aux_required():
+    with pytest.raises(RuntimeError):
+        build_prediction_frame(bootstrap=_bootstrap(), lives=_lives(), fixtures_all=[],
+                               team_aux=None, target_gw=TARGET_GW)
+
+
 
 def test_train_tensorboard_logging_and_gate(tmp_path, monkeypatch):
     """TB logging writes events; log_dir=None needs no TB import; RMSE gate intact."""
@@ -140,8 +170,10 @@ def test_train_tensorboard_logging_and_gate(tmp_path, monkeypatch):
     import numpy as np
     import xgboost as xgb
 
+    from yafpl import model
     from yafpl.model import train
 
+    monkeypatch.setattr(model, "MIN_VAL_ROWS", 50)
     rng = np.random.default_rng(0)
     i_avg = FEATURE_COLS.index("avg_points_last5")
     i_g = FEATURE_COLS.index("goals_per90")
@@ -150,23 +182,22 @@ def test_train_tensorboard_logging_and_gate(tmp_path, monkeypatch):
         x = rng.normal(size=(n, len(FEATURE_COLS)))
         df = pd.DataFrame(x, columns=FEATURE_COLS)
         df[TARGET_COL] = 5.0 if constant else 3.0 + 1.5 * x[:, i_avg] + 0.5 * x[:, i_g] + rng.normal(scale=0.5, size=n)
-        return df
+        return df.assign(season="2025-2026", gw=np.arange(n) % 10 + 1)
 
-    df_train, df_val = _frame(300), _frame(80)
+    df = _frame(600)
     tb_dir = tmp_path / "tb"
     out_tb = tmp_path / "m1.json"
-    assert train(df_train, df_val, out=out_tb, log_dir=tb_dir) == out_tb
+    assert train(df, out=out_tb, log_dir=tb_dir) == out_tb
     assert list(tb_dir.rglob("events*"))  # fails if TB logging silently no-ops
 
     monkeypatch.setitem(sys.modules, "tensorboardX", None)  # any TB import now raises
     out_plain = tmp_path / "m2.json"
-    assert train(df_train, df_val, out=out_plain, log_dir=None) == out_plain
+    assert train(df, out=out_plain, log_dir=None) == out_plain
     b1, b2 = xgb.Booster(), xgb.Booster()
     b1.load_model(out_tb)
     b2.load_model(out_plain)
-    dval = xgb.DMatrix(df_val[FEATURE_COLS].to_numpy())
-    assert np.allclose(b1.predict(dval), b2.predict(dval))  # logging never alters training
+    d = xgb.DMatrix(df[FEATURE_COLS], feature_names=FEATURE_COLS)
+    assert np.allclose(b1.predict(d), b2.predict(d))  # logging never alters training
 
     with pytest.raises(RuntimeError):  # constant labels: RMSE can't beat a zero baseline
-        train(_frame(50, constant=True), _frame(20, constant=True),
-              out=tmp_path / "bad.json", log_dir=tmp_path / "tb-bad")
+        train(_frame(600, constant=True), out=tmp_path / "bad.json", log_dir=tmp_path / "tb-bad")

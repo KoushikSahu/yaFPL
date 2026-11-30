@@ -2,9 +2,11 @@
 
 One row per player per remaining gameweek: history features are frozen at the
 last finished GW (recomputed from event-live per-GW rows with the same
-shift/last-5/per90 math as `player_history_features`), fixture features are
-recomputed per target GW from `/fixtures/`, and only `avg_points_last5` rolls
-forward (actuals first, then earlier predictions of the same run).
+shift/last-5/per90 math as `player_history_features`), previous-season
+features come from the newest complete season, fixture and rest features are
+recomputed per target GW from `/fixtures/` plus the all-competitions kickoff
+timeline, and only `avg_points_last5` rolls forward (actuals first, then
+earlier predictions of the same run).
 
 Model persistence uses the native xgboost API (`xgb.Booster.save_model` /
 `load_model`): `XGBRegressor` requires scikit-learn, which the plan excludes.
@@ -32,21 +34,31 @@ from yafpl.training_data import (
     FORM_COLS,
     PER90_BASES,
     POSITIONS,
+    PREV_SEASON_ZERO,
+    SEASONS,
     _num,
+    fully_finished,
+    load_season,
     per90_col,
+    rest_entries,
+    rolling_form,
+    season_end_features,
+    season_history,
+    season_matches,
+    team_match_log,
 )
 
 MODEL_DEFAULT = MODEL_PATH  # alias kept for --model default
 PREDICTIONS_DEFAULT = PREDICTIONS_DIR
 LAST_GW = 38
+DAY_NS = 86_400_000_000_000
+# Kickoffs older than this before the first fixture belong to last season;
+# training timelines never cross a season, so prediction drops them too.
+SEASON_START_MARGIN_NS = 30 * DAY_NS
 
 ELEMENT_TYPE_POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 POS_ORDER = list(POSITIONS.values())
 IDENTITY_COLS = ["player_id", "web_name", "team_code"]
-
-# team_aux columns we consume (indexed by team code). Supplied by
-# build_team_aux; a synthetic frame may carry any subset, the rest fall back.
-AUX_COLS = (*FORM_COLS, "rest_days", "n_matches_14d", "is_first_match")
 
 
 def _mean(xs: Sequence[float], default: float = 0.0) -> float:
@@ -82,8 +94,8 @@ def rest_days_from_timeline(arr: np.ndarray, target_ko_ns: int | None) -> tuple[
         return FIRST_MATCH_REST_DAYS, 0, 1
     i = int(np.searchsorted(arr, target_ko_ns, side="left"))
     if i > 0:
-        rest_days = float((target_ko_ns - int(arr[i - 1])) / 86_400_000_000_000)
-        n14 = int(i - int(np.searchsorted(arr, target_ko_ns - 14 * 86_400_000_000_000, side="left")))
+        rest_days = float((target_ko_ns - int(arr[i - 1])) / DAY_NS)
+        n14 = int(i - int(np.searchsorted(arr, target_ko_ns - 14 * DAY_NS, side="left")))
         return rest_days, n14, 0
     return FIRST_MATCH_REST_DAYS, 0, 1
 
@@ -132,19 +144,6 @@ def _per_gw_values(lives: dict[int, dict]) -> dict[int, dict[str, list[float]]]:
     return per
 
 
-def aux_stat_for_team(aux: pd.DataFrame, code: int, col: str):
-    """Team stat for one team, accepting the stored ``opp_<col>`` alias column."""
-    cands = [col, "opp_" + col]
-    for c in cands:
-        if c in aux.columns:
-            try:
-                v = aux.at[code, c]
-            except KeyError:
-                return None
-            return float(v) if v is not None and pd.notna(v) else float("nan")
-    return None
-
-
 def _history_from_values(
     vals: dict[str, list[float]], avail: float,
 ) -> dict[str, float]:
@@ -182,14 +181,11 @@ def _history_from_values(
 
 
 def debutant_history(avail: float) -> dict[str, float]:
-    """History features for a player with no finished GWs yet (new signing/debutant).
+    """History features for a player with no finished GWs yet (GW1, new signing).
 
-    Mirrors the no-prior-snapshot branch of training_data.build_gw_rows: all
-    form features are 0 and only the current availability carries signal.
-    Season starts (GW1, nobody has history) hit the same branch in
-    training -- it does NOT carry last season's aggregates forward, so
-    prediction matches training by construction. Mid-season debutants (new
-    signings, promoted youths) take the same zero-history path.
+    Matches training rows whose x-1 snapshot has no earlier GWs: all in-season
+    form features are 0 and only availability (plus previous-season features,
+    added by the caller) carries signal.
     """
     return {
         "prev_minutes_total": 0.0, "prev_apps": 0, "prev_starts_rate": 0.0,
@@ -200,31 +196,11 @@ def debutant_history(avail: float) -> dict[str, float]:
     }
 
 
-def _normalize_aux(team_aux: pd.DataFrame | None) -> dict[int, dict[str, float]]:
-    """team_aux rows -> {team code: {stat: value}}, NaN where unknown.
-
-    team_aux is best-effort (the match-stats source may be absent or stale);
-    anything unusable becomes {} and every consumer falls back to league means,
-    so predictions still ship. Never raises on bad input.
-    """
+def _normalize_aux(team_aux: pd.DataFrame | None) -> dict[int, dict]:
+    """team_aux rows -> {team code: {FORM_COLS..., "kickoffs": [ns, ...]}}."""
     if team_aux is None or len(team_aux) == 0:
-        return {}
-    try:
-        aux = team_aux.copy()
-        aux.index = aux.index.astype(int)
-    except (ValueError, TypeError, KeyError, AttributeError):
-        return {}
-    out: dict[int, dict[str, float]] = {}
-    for code in aux.index:
-        row = {}
-        for c in AUX_COLS:
-            try:
-                v = aux_stat_for_team(aux, int(code), c)
-            except (TypeError, ValueError, KeyError):
-                v = float("nan")
-            row[c] = v if v is not None and pd.notna(v) else float("nan")
-        out[int(code)] = row
-    return out
+        raise RuntimeError("team_aux is required: curated team data (FPL-Core-Insights) missing.")
+    return {int(code): row for code, row in team_aux.to_dict("index").items()}
 
 
 def build_prediction_frame(
@@ -232,26 +208,28 @@ def build_prediction_frame(
     bootstrap: dict,
     lives: dict[int, dict],
     fixtures_all: list[dict],
-    team_aux: pd.DataFrame | None,
+    team_aux: pd.DataFrame,
     target_gw: int,
+    prev_season: dict[int, dict[str, float]] | None = None,
     avg_last5_override: dict[int, float] | None = None,
 ) -> pd.DataFrame:
     """One row per bootstrap player for ``target_gw`` (FEATURE_COLS + identities).
 
     History features come from event-live per-GW rows through the last finished
     GW (see _history_from_values; players with no finished GWs get
-    debutant_history zeros, which is also the GW1 path when nobody has
-    history). Fixture/team-form/rest features come from ``fixtures_all`` for the
-    target GW plus ``team_aux``. Blank GWs (no fixture: blanks, or DGW teams
-    outside the target) are NOT dropped -- they get one row with n_fixtures=0
-    and league-average opponent features, because the model needs a prediction
-    for every owned player. ``avg_last5_override`` replaces avg_points_last5
-    for horizon GWs beyond the first (rollforward of actuals + earlier
-    predictions); history is otherwise frozen at the last finished GW.
+    debutant_history zeros). ``prev_season`` maps player ``code`` to
+    PREV_SEASON_COLS (zeros when absent). Team form comes from ``team_aux``;
+    rest features come from each team's own target kickoff against its
+    ``team_aux`` kickoff timeline plus all PL fixtures before it. Blank GWs are
+    NOT dropped -- they get one row with n_fixtures=0 and league-average
+    opponent features. ``avg_last5_override`` replaces avg_points_last5 for
+    horizon GWs beyond the first; history is otherwise frozen.
     """
     lives = lives or {}
     fixtures_all = fixtures_all or []
     override = avg_last5_override or {}
+    prev_season = prev_season or {}
+    aux = _normalize_aux(team_aux)
 
     # Live id -> code ONLY via bootstrap.teams matched on id (never pulse_id).
     id_to_code: dict[int, int] = {}
@@ -261,21 +239,25 @@ def build_prediction_frame(
         except (TypeError, ValueError, KeyError):
             continue
 
-    # --- fixtures of the target GW ---
+    # --- fixtures of the target GW + PL kickoffs of every fixture ---
     team_fix: dict[int, list[dict]] = {}
+    kos_by_team: dict[int, set[int]] = {}
     for f in fixtures_all:
+        try:
+            h, a = id_to_code.get(int(f["team_h"])), id_to_code.get(int(f["team_a"]))
+        except (TypeError, ValueError, KeyError):
+            continue
+        if h is None or a is None:
+            continue
+        ns = kickoff_to_ns(f.get("kickoff_time"))
+        if ns is not None:
+            kos_by_team.setdefault(h, set()).add(ns)
+            kos_by_team.setdefault(a, set()).add(ns)
         try:
             ev = int(f["event"]) if f.get("event") is not None else None
         except (TypeError, ValueError):
             continue
         if ev != target_gw:
-            continue
-        try:
-            h_id, a_id = int(f["team_h"]), int(f["team_a"])
-        except (TypeError, ValueError, KeyError):
-            continue
-        h, a = id_to_code.get(h_id), id_to_code.get(a_id)
-        if h is None or a is None:
             continue
         ko = pd.to_datetime(f.get("kickoff_time"), utc=True, errors="coerce")
         team_fix.setdefault(h, []).append({"opp": a, "home": 1, "ko": ko})
@@ -283,8 +265,15 @@ def build_prediction_frame(
     gw_kos = [f["ko"] for fix in team_fix.values() for f in fix if pd.notna(f["ko"])]
     xko_gw_ns = kickoff_to_ns(min(gw_kos)) if gw_kos else None
 
-    # --- submodule-only team form/rest; absent -> league mean / PL-only fallbacks ---
-    aux = _normalize_aux(team_aux)
+    # Rest timeline: all-competition kickoffs played so far + every PL fixture,
+    # so later horizon GWs also count the fixtures before them.
+    season_start = min((k for v in kos_by_team.values() for k in v), default=None)
+    for code, r in aux.items():
+        kos_by_team.setdefault(code, set()).update(
+            k for k in r["kickoffs"] if season_start is None or k >= season_start - SEASON_START_MARGIN_NS)
+    timelines = {c: np.array(sorted(v), dtype=np.int64) for c, v in kos_by_team.items()}
+    no_kos = np.array([], dtype=np.int64)
+
     known = [r for r in aux.values() if pd.notna(r["games"]) and r["games"] > 0]
     league_avg = {c: _mean([r[c] for r in known if pd.notna(r[c])]) for c in FORM_COLS}
     promoted = {**league_avg, "games": 0.0}  # no PL rows yet, as in training
@@ -294,42 +283,18 @@ def build_prediction_frame(
         return ({c: r[c] for c in FORM_COLS} if r and pd.notna(r["games"]) and r["games"] > 0
                 else promoted)
 
-    # PL-only kickoff timeline fallback (used when team_aux lacks the team).
-    fb_kos: dict[int, list[int]] = {}
-    for f in fixtures_all:
-        try:
-            h_id, a_id = int(f["team_h"]), int(f["team_a"])
-        except (TypeError, ValueError, KeyError):
-            continue
-        h, a = id_to_code.get(h_id), id_to_code.get(a_id)
-        if h is None or a is None:
-            continue
-        ns = kickoff_to_ns(f.get("kickoff_time"))
-        if ns is None:
-            continue
-        fb_kos.setdefault(h, []).append(ns)
-        fb_kos.setdefault(a, []).append(ns)
-    for v in fb_kos.values():
-        v.sort()
-    fb_arr = {code: np.array(kos, dtype=np.int64) for code, kos in fb_kos.items()}
-
     def team_features(code: int) -> dict[str, float]:
         fix = team_fix.get(code, [])
         n_fix = len(fix)
         opp = [form(f["opp"]) for f in fix]  # blank GW: league mean, home_frac 0.0
         opp_feat = {f"opp_{c}": _mean([r[c] for r in opp], default=league_avg[c]) for c in FORM_COLS}
-        home_frac = _mean([f["home"] for f in fix])
-        if code in aux and all(pd.notna(aux[code][c])
-                               for c in ("rest_days", "n_matches_14d", "is_first_match")):
-            rest = (float(aux[code]["rest_days"]), int(aux[code]["n_matches_14d"]),
-                    int(aux[code]["is_first_match"]))
-        else:
-            kos = [f["ko"] for f in fix if pd.notna(f["ko"])]
-            xko = kickoff_to_ns(min(kos)) if kos else xko_gw_ns
-            rest = rest_days_from_timeline(fb_arr.get(code, np.array([], dtype=np.int64)), xko)
+        kos = [f["ko"] for f in fix if pd.notna(f["ko"])]
+        xko = kickoff_to_ns(min(kos)) if kos else xko_gw_ns
+        rest = rest_days_from_timeline(timelines.get(code, no_kos), xko)
         return {
             "n_fixtures": n_fix, "is_dgw": int(n_fix == 2),
-            **opp_feat, "home_frac": home_frac, **{f"own_{c}": v for c, v in form(code).items()},
+            **opp_feat, "home_frac": _mean([f["home"] for f in fix]),
+            **{f"own_{c}": v for c, v in form(code).items()},
             "rest_days": rest[0], "n_matches_14d": rest[1], "is_first_match": rest[2],
         }
 
@@ -354,7 +319,7 @@ def build_prediction_frame(
         pos = ELEMENT_TYPE_POS.get(e.get("element_type"))
         out_rows.append({
             "player_id": pid, "web_name": e.get("web_name"), "team_code": code,
-            **hist,
+            **hist, **prev_season.get(e.get("code"), PREV_SEASON_ZERO),
             **{f"pos_{v}": int(pos == v) for v in POS_ORDER},
             **team_cache[code],
         })
@@ -372,67 +337,54 @@ def load_model(path: Path) -> xgb.Booster:
 
 def predict_gw(model: xgb.Booster, frame: pd.DataFrame) -> pd.DataFrame:
     """Add clipped `pred_points` ([0, 24]: observed label max; DGW max 19)."""
-    dmat = xgb.DMatrix(frame[FEATURE_COLS].to_numpy(dtype=float))
+    dmat = xgb.DMatrix(frame[FEATURE_COLS].astype(float), feature_names=FEATURE_COLS)
     out = frame.copy()
     out["pred_points"] = np.clip(np.asarray(model.predict(dmat), dtype=float), 0.0, 24.0)
     return out
 
 
-def build_team_aux() -> pd.DataFrame | None:
-    """Curated team features (rolling form, rest) after the latest finished matches.
+def _latest_season() -> dict:
+    for season in reversed(SEASONS):
+        try:
+            return load_season(season)
+        except (RuntimeError, OSError):
+            continue
+    raise RuntimeError("curated team data unavailable (FPL-Core-Insights).")
+
+
+def build_team_aux() -> pd.DataFrame:
+    """Per team code: rolling form after the latest finished matches + the
+    sorted int64-ns all-competition kickoff timeline (``kickoffs``).
 
     Form uses this season's plus last season's PL matches, as in training.
-    Returns None (with a warning) when the curated match-stats source is
-    absent -- callers fall back to league means / PL-only kickoffs.
     """
-    from yafpl.training_data import (
-        SEASONS,
-        finished_prem_rows,
-        load_season,
-        rest_entries,
-        rolling_form,
-        season_matches,
-        team_match_log,
-    )
+    data = _latest_season()
+    i = SEASONS.index(data["season"])
+    log = pd.concat([team_match_log(season_matches(s)) for s in SEASONS[max(i - 1, 0):i]]
+                    + [team_match_log(data["matches"])], ignore_index=True)
+    form = rolling_form(log, pd.Timestamp.now(tz="UTC"))
+    team_kos: dict[int, list[int]] = {}
+    for t, g in rest_entries(data).groupby("team"):
+        ns = (pd.to_datetime(g["kickoff"], utc=True).dt.tz_convert("UTC")
+              .dt.tz_localize(None).astype("datetime64[ns]").astype("int64"))
+        team_kos[int(t)] = sorted(ns.tolist())
+    return pd.DataFrame([{
+        "code": code,
+        **{c: float(form.at[code, c]) if code in form.index else float("nan") for c in FORM_COLS},
+        "kickoffs": team_kos.get(code, []),
+    } for code in sorted(data["key_map"])]).set_index("code")
 
-    try:
-        data = None
-        for season in reversed(SEASONS):
-            try:
-                data = load_season(season)
-                break
-            except (RuntimeError, OSError, FileNotFoundError):
-                continue
-        if data is None:
-            logging.getLogger(__name__).warning(
-                "curated team data unavailable; team_aux=None (league-mean fallbacks).")
-            return None
-        latest = int(max(data["finished_gws"]))
-        i = SEASONS.index(data["season"])
-        log = pd.concat([team_match_log(season_matches(s)) for s in SEASONS[max(i - 1, 0):i]]
-                        + [team_match_log(data["matches"])], ignore_index=True)
-        form = rolling_form(log, pd.Timestamp.now(tz="UTC"))
-        timeline = rest_entries(data)
-        prx = finished_prem_rows(data["matches"][latest])
-        kos = pd.to_datetime(prx["kickoff_time"], utc=True, errors="coerce").dropna()
-        round_ref_ns = kickoff_to_ns(kos.min()) if len(kos) else None
-        team_kos: dict[int, list[int]] = {}
-        for t, g in timeline.groupby("team"):
-            ns = (pd.to_datetime(g["kickoff"], utc=True).dt.tz_convert("UTC")
-                  .dt.tz_localize(None).astype("datetime64[ns]").astype("int64"))
-            team_kos[int(t)] = sorted(ns.tolist())
-        rows = []
-        for code in sorted(data["key_map"]):
-            rest = rest_days_from_timeline(np.array(team_kos.get(code, []), dtype=np.int64), round_ref_ns)
-            rows.append({
-                "code": code,
-                **{c: float(form.at[code, c]) if code in form.index else float("nan") for c in FORM_COLS},
-                "rest_days": rest[0], "n_matches_14d": rest[1], "is_first_match": rest[2],
-            })
-        return pd.DataFrame(rows).set_index("code")
-    except Exception as e:  # best-effort loader: predictions still ship on fallbacks
-        logging.getLogger(__name__).warning("team_aux build failed (%s); using league-mean fallbacks.", e)
-        return None
+
+def prev_season_table() -> dict[int, dict[str, float]]:
+    """PREV_SEASON_COLS per player_code from the newest season finished through GW38."""
+    for season in reversed(SEASONS):
+        try:
+            data = load_season(season)
+        except (RuntimeError, OSError):
+            continue
+        if max(data["finished_gws"]) == LAST_GW and fully_finished(data["matches"][LAST_GW]):
+            return season_end_features(season_history(data), data["players"])
+    raise RuntimeError("no complete season found for previous-season features.")
 
 
 def main() -> None:
@@ -463,6 +415,7 @@ def main() -> None:
         lives = {g: fpl_api.get_event_live(g) for g in finished}
         fixtures_all = fpl_api.get_fixtures()
         team_aux = build_team_aux()
+        prev_season = prev_season_table()
         if args.season is not None:
             log.info("season label: %s", args.season)
 
@@ -477,7 +430,8 @@ def main() -> None:
                          for pid in pids} if k > 0 else None)
             frame = build_prediction_frame(
                 bootstrap=bootstrap, lives=lives, fixtures_all=fixtures_all,
-                team_aux=team_aux, target_gw=target, avg_last5_override=override)
+                team_aux=team_aux, target_gw=target, prev_season=prev_season,
+                avg_last5_override=override)
             pred = predict_gw(model, frame)
             pos = np.where(frame["pos_GKP"] == 1, "GKP", np.where(
                 frame["pos_DEF"] == 1, "DEF", np.where(frame["pos_MID"] == 1, "MID", "FWD")))

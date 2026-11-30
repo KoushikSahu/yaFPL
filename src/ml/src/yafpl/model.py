@@ -1,7 +1,7 @@
 """Train + evaluate the single XGBoost xP regressor.
 
- Cold train: ``uv run python -m yafpl.model`` (from src/ml; writes data/models/xgb_xp.json).
- Weekly rerun: ``uv run python -m yafpl.model --append-csv <new-rows> --warm-start`` (resumes from that artifact).
+ Train: ``uv run python -m yafpl.model`` (from src/ml; writes data/models/xgb_xp.json).
+ Weekly rerun: ``uv run python -m yafpl.model --append-csv <new-rows>`` (cold retrain on all rows).
 """
 
 from __future__ import annotations
@@ -21,9 +21,9 @@ from yafpl.configs.model import (
     HYPERPARAMS,
     MIN_VAL_ROWS,
     N_ESTIMATORS,
-    WARM_START_ROUNDS,
 )
 from yafpl.paths import MODEL_PATH, RUNS_DIR, TRAINING_CSV
+from yafpl.training_data import PREV_SEASON_COLS
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +31,8 @@ OUT_PATH = TRAINING_CSV  # alias kept for load_dataset/build callers
 MODEL_OUT = MODEL_PATH
 
 
-def _default_run_dir(warm: bool = False) -> Path:
-    run = RUNS_DIR / f"xp_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}"
-    return run / "warm" if warm else run
+def _default_run_dir() -> Path:
+    return RUNS_DIR / f"xp_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}"
 
 IDENTITY_COLS = ["season", "player_id", "web_name", "gw", "team_code"]
 TARGET_COL = "label_points"
@@ -63,6 +62,7 @@ FEATURE_COLS: list[str] = [
     "saves_per90",
     "goals_conceded_per90",
     "clean_sheets_per90",
+    *PREV_SEASON_COLS,
     "avail_flag",
     "pos_GKP",
     "pos_DEF",
@@ -97,67 +97,72 @@ def load_dataset(path: Path = OUT_PATH) -> pd.DataFrame:
     return df
 
 
-def train_val_split(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    max_season = str(df["season"].max())
-    latest = df[df["season"] == max_season]
-    max_gw = int(latest["gw"].max())
-    val = latest[latest["gw"] == max_gw]
-    if len(val) < MIN_VAL_ROWS:
-        val = latest[latest["gw"] >= max_gw - 2]
-    val_min_gw = int(val["gw"].min())
-    # Everything before the validation window trains: all older seasons plus the
-    # latest season's earlier GWs. No leakage: val GWs are strictly after train.
-    train = df[(df["season"] != max_season) | (df["gw"] < val_min_gw)]
-    return train.reset_index(drop=True), val.reset_index(drop=True)
+def _tail_start(sizes: pd.Series, end: int) -> int:
+    """Start index of the shortest run of GWs ending before ``end`` with >= MIN_VAL_ROWS rows."""
+    i, n = end, 0
+    while i > 0 and n < MIN_VAL_ROWS:
+        i -= 1
+        n += int(sizes.iloc[i])
+    return i
+
+
+def split(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Time-ordered (train, val, test): test = latest GW(s), val = the GW(s) before.
+
+    Each window grows backwards from one GW until it has MIN_VAL_ROWS rows.
+    Val drives early stopping; test only scores, so its RMSE is not tuned on.
+    """
+    sizes = df.groupby(["season", "gw"]).size()
+    t = _tail_start(sizes, len(sizes))
+    v = _tail_start(sizes, t)
+    if v == 0:
+        raise RuntimeError("too few GWs for a train/val/test split.")
+    pos = sizes.index.get_indexer(pd.MultiIndex.from_frame(df[["season", "gw"]]))
+    return (df[pos < v].reset_index(drop=True), df[(pos >= v) & (pos < t)].reset_index(drop=True),
+            df[pos >= t].reset_index(drop=True))
+
+
+def _dmatrix(df: pd.DataFrame) -> xgb.DMatrix:
+    return xgb.DMatrix(df[FEATURE_COLS], label=df[TARGET_COL], feature_names=FEATURE_COLS)
 
 
 def train(
-    df_train: pd.DataFrame,
-    df_val: pd.DataFrame,
+    df: pd.DataFrame,
     out: Path = MODEL_OUT,
-    warm_start: Path | None = None,
     *,
     log_dir: Path | Literal["auto"] | None = "auto",
 ) -> Path:
-    """Fit on df_train, early-stop on df_val RMSE, save the best iteration.
+    """Pick the round count on val, score on test, then refit on ALL rows.
 
-    EarlyStopping(rounds=N) ends training when validation RMSE has not improved
-    for N consecutive rounds and truncates the booster to the best iteration.
-    Cold train starts from scratch (up to N_ESTIMATORS rounds); a warm start
-    continues from the previous artifact (WARM_START_ROUNDS extra rounds), so
-    the weekly refit adapts rather than relearning history.
+    EarlyStopping keeps the best val round (save_best). The test RMSE must beat
+    the train-mean baseline. The saved model is a refit on every row with that
+    round count, so it includes the latest finished GW.
     """
-    dtrain = xgb.DMatrix(df_train[FEATURE_COLS].to_numpy(), label=df_train[TARGET_COL].to_numpy())
-    dval = xgb.DMatrix(df_val[FEATURE_COLS].to_numpy(), label=df_val[TARGET_COL].to_numpy())
-    y_train = df_train[TARGET_COL].to_numpy()
-    y_val = df_val[TARGET_COL].to_numpy()
-
-    num_round = N_ESTIMATORS
-    xgb_model: Path | None = None
-    if warm_start is not None:
-        if not warm_start.exists():
-            raise RuntimeError(f"warm-start model not found: {warm_start}")
-        num_round = WARM_START_ROUNDS
-        xgb_model = warm_start
+    df_train, df_val, df_test = split(df)
     params = {**HYPERPARAMS, "eval_metric": "rmse"}
+    dtrain, dval = _dmatrix(df_train), _dmatrix(df_val)
     evals_result: dict = {}
     booster = xgb.train(
         params,
         dtrain,
-        num_boost_round=num_round,
+        num_boost_round=N_ESTIMATORS,
         evals=[(dtrain, "train"), (dval, "val")],
         evals_result=evals_result,
-        callbacks=[xgb.callback.EarlyStopping(rounds=EARLY_STOPPING_ROUNDS, data_name="val", metric_name="rmse")],
-        xgb_model=xgb_model,
+        callbacks=[xgb.callback.EarlyStopping(rounds=EARLY_STOPPING_ROUNDS, data_name="val",
+                                              metric_name="rmse", save_best=True)],
         verbose_eval=False,
     )
+    rounds = booster.num_boosted_rounds()
 
-    preds = booster.predict(dval)
-    rmse = float(np.sqrt(np.mean((preds - y_val) ** 2)))
-    mae = float(np.mean(np.abs(preds - y_val)))
-    baseline = float(np.sqrt(np.mean((y_train.mean() - y_val) ** 2)))
-    log.info("train rows: %d, val rows: %d", len(df_train), len(df_val))
-    run_dir = _default_run_dir(warm=warm_start is not None) if log_dir == "auto" else log_dir
+    y_test = df_test[TARGET_COL].to_numpy()
+    preds = booster.predict(_dmatrix(df_test))
+    rmse = float(np.sqrt(np.mean((preds - y_test) ** 2)))
+    mae = float(np.mean(np.abs(preds - y_test)))
+    mean = pd.concat([df_train, df_val])[TARGET_COL].mean()
+    baseline = float(np.sqrt(np.mean((mean - y_test) ** 2)))
+    log.info("train rows: %d, val rows: %d, test rows: %d, rounds: %d, test RMSE %.4f (baseline %.4f)",
+             len(df_train), len(df_val), len(df_test), rounds, rmse, baseline)
+    run_dir = _default_run_dir() if log_dir == "auto" else log_dir
     if run_dir is not None:
         try:
             from tensorboardX import SummaryWriter
@@ -169,55 +174,52 @@ def train(
                 for i, (t, v) in enumerate(zip(evals_result["train"]["rmse"], evals_result["val"]["rmse"])):
                     writer.add_scalar("loss/train_rmse", t, i)
                     writer.add_scalar("loss/val_rmse", v, i)
-                writer.add_text("hparams/config", str({**HYPERPARAMS, "num_round": num_round, "warm_start": str(warm_start)}))
-                writer.add_scalar("final/val_rmse", rmse, 0)
-                writer.add_scalar("final/val_mae", mae, 0)
+                writer.add_text("hparams/config", str({**HYPERPARAMS, "num_round": N_ESTIMATORS}))
+                writer.add_scalar("final/test_rmse", rmse, 0)
+                writer.add_scalar("final/test_mae", mae, 0)
                 writer.add_scalar("final/baseline_rmse", baseline, 0)
                 writer.add_scalar("final/best_iteration", int(booster.best_iteration), 0)
                 for name, gain in booster.get_score(importance_type="gain").items():
                     writer.add_scalar(f"feature_importance/gain/{name}", gain, 0)
-                writer.add_histogram("pred/val", preds, 0)
-                writer.add_histogram("label/val", y_val, 0)
+                writer.add_histogram("pred/test", preds, 0)
+                writer.add_histogram("label/test", y_test, 0)
             finally:
                 writer.flush()
                 writer.close()
             log.info("TensorBoard events: %s", run_dir)
     if not rmse < baseline:
-        raise RuntimeError(f"val RMSE {rmse:.4f} not below baseline {baseline:.4f}.")
+        raise RuntimeError(f"test RMSE {rmse:.4f} not below baseline {baseline:.4f}.")
+    final = xgb.train(params, _dmatrix(df), num_boost_round=rounds, verbose_eval=False)
     out.parent.mkdir(parents=True, exist_ok=True)
-    booster.save_model(out)
-    log.info("Wrote %s", out)
+    final.save_model(out)
+    log.info("Wrote %s (%d rounds, %d rows)", out, rounds, len(df))
     return out
 
 
 def build(
     append_csv: Path | None = None,
-    warm_start: Path | None = None,
     log_dir: Path | Literal["auto"] | None = "auto",
 ) -> Path:
     if append_csv is not None:
         base = load_dataset()
         new_rows = pd.read_csv(append_csv)
-        combined = pd.concat([base, new_rows], ignore_index=True)
+        combined = pd.concat([base, new_rows], ignore_index=True).drop_duplicates(
+            ["season", "player_id", "gw"], keep="last")
         combined.to_csv(OUT_PATH, index=False)
         log.info("Appended %d rows to %s (%d total)", len(new_rows), OUT_PATH, len(combined))
-    df = load_dataset()
-    df_train, df_val = train_val_split(df)
-    return train(df_train, df_val, warm_start=warm_start, log_dir=log_dir)
+    return train(load_dataset(), log_dir=log_dir)
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Train the XGBoost xP regressor.")
     parser.add_argument("--append-csv", type=Path, default=None)
-    parser.add_argument("--warm-start", type=Path, nargs="?", const=MODEL_PATH, default=None)
     parser.add_argument("--tb-dir", type=Path, default=None)
     parser.add_argument("--no-tb", action="store_true")
     args = parser.parse_args()
     try:
         build(
             append_csv=args.append_csv,
-            warm_start=args.warm_start,
             log_dir=None if args.no_tb else (args.tb_dir if args.tb_dir is not None else "auto"),
         )
     except RuntimeError as e:

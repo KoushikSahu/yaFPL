@@ -1,9 +1,9 @@
 """Build the xP training dataset.
 
-One row per (season, player_id, gw) for every labeled GW ``x`` (gw > 1).
+One row per (season, player_id, gw) for every fully finished GW ``x``.
 All features are sourced strictly from before GW ``x`` (history from the GW
-``x-1`` snapshot, team form from matches kicked off before GW ``x``); the label is
-``event_points`` from the GW ``x`` snapshot. Deterministic: no randomness,
+``x-1`` snapshot, team form from matches kicked off before GW ``x``, previous
+season totals); the label is ``event_points`` from the GW ``x`` snapshot. Deterministic: no randomness,
 sorted output. pandas only.
 
 Run: ``uv run python -m yafpl.training_data`` (from src/ml).
@@ -59,6 +59,15 @@ REQUIRED_PLAYERSTAT_COLS = list(dict.fromkeys(
     + list(CUMULATIVE_STATS)
 ))
 
+# Previous-season end totals per player_code (stable across seasons). They give
+# GW1 and early GWs a prior; has_prev_season=0 marks players with no PL season.
+PREV_SEASON_PER90 = {"expected_goals": "ps_xg_per90", "expected_assists": "ps_xa_per90",
+                     "bps": "ps_bps_per90", "expected_goals_conceded": "ps_xgc_per90",
+                     "saves": "ps_saves_per90"}
+PREV_SEASON_COLS = ("ps_minutes", "ps_points_per_game", *PREV_SEASON_PER90.values(), "has_prev_season")
+PREV_SEASON_ZERO = {c: 0.0 for c in PREV_SEASON_COLS}
+
+
 def _num(v) -> float:
     """float(v), mapping NaN/None/NaT to 0.0 (NaN is truthy, so `or 0.0` is unsafe)."""
     return float(v) if pd.notna(v) else 0.0
@@ -98,6 +107,11 @@ def finished_prem_rows(matches: pd.DataFrame) -> pd.DataFrame:
     pr = prem_rows(matches)
     return pr[pr["finished"].fillna(False).astype(bool)].copy()
 
+
+def fully_finished(matches: pd.DataFrame) -> bool:
+    """True when every prem match of the GW has a final score (label is complete)."""
+    pr = prem_rows(matches)
+    return len(pr) > 0 and bool(pr["finished"].fillna(False).astype(bool).all())
 
 
 def season_matches(season: str) -> dict[int, pd.DataFrame]:
@@ -143,11 +157,37 @@ def match_totals(pms: pd.DataFrame) -> pd.DataFrame:
     return full.groupby(level="player_id").cumsum().reset_index()
 
 
+def flat_team_history(pms: pd.DataFrame, matches: dict[int, pd.DataFrame], ps: pd.DataFrame,
+                      players: pd.DataFrame) -> pd.DataFrame:
+    """(player_id, gw, team_code) for seasons without team_history.
+
+    Per PL match the side is the end-of-season team when it played, else the side
+    whose concession equals the player's team_goals_conceded (decided games only).
+    Gaps take the last known team, then the end-of-season team.
+    """
+    ms = pd.concat(matches.values()).drop_duplicates("match_id")[
+        ["match_id", "home_team", "away_team", "home_score", "away_score"]]
+    m = pms[pms["match_id"].str.contains(PREM_MARKER, na=False)].drop_duplicates(
+        ["player_id", "match_id"]).merge(ms, on="match_id")
+    end_team = players.set_index("player_id")["team_code"]
+    end = m["player_id"].map(end_team)
+    by_score = np.where(m["team_goals_conceded"] == m["away_score"], m["home_team"], m["away_team"])
+    team = np.where(end == m["home_team"], m["home_team"], np.where(
+        end == m["away_team"], m["away_team"],
+        np.where(m["home_score"] != m["away_score"], by_score, np.nan)))
+    seen = pd.DataFrame({"player_id": m["player_id"], "gw": m["gw"], "team_code": team}).dropna(
+        ).drop_duplicates(["player_id", "gw"])
+    th = ps[["id", "gw"]].rename(columns={"id": "player_id"}).merge(
+        seen, on=["player_id", "gw"], how="left").sort_values(["player_id", "gw"])
+    th["team_code"] = th.groupby("player_id")["team_code"].ffill().fillna(th["player_id"].map(end_team))
+    return th.dropna().astype({"team_code": int}).reset_index(drop=True)
+
+
 def _read_flat(season: str) -> tuple[dict, dict, dict, pd.DataFrame, pd.DataFrame]:
     """Seasons without ``By Gameweek`` (2024-25): one playerstats file with a
     ``gw`` column that lacks minutes/starts/goals/assists/saves/conceded/clean
     sheets/web_name (rebuilt via match_totals and players.csv), one teams.csv,
-    and no team_history (players.csv team_code is used)."""
+    and no team_history (rebuilt via flat_team_history)."""
     base = SUBMODULE / season
     matches = season_matches(season)
     pms = pd.concat([pd.read_csv(p).assign(gw=int(p.parent.name[2:]))
@@ -159,8 +199,7 @@ def _read_flat(season: str) -> tuple[dict, dict, dict, pd.DataFrame, pd.DataFram
                                    "goals_conceded", "clean_sheets")})
     ps["web_name"] = ps["id"].map(players.set_index("player_id")["web_name"])
     teams = pd.read_csv(base / "teams" / "teams.csv")
-    th = pd.DataFrame({"player_id": pd.Series(dtype=int), "gw": pd.Series(dtype=int),
-                       "team_code": pd.Series(dtype=int)})
+    th = flat_team_history(pms, matches, ps, players)
     return ({gw: ps[ps["gw"] == gw] for gw in matches}, matches,
             {gw: teams for gw in matches}, th, players)
 
@@ -279,16 +318,41 @@ def player_history_features(base: pd.DataFrame) -> pd.DataFrame:
             0.0,
         )
 
-    # Carry pre-deadline availability from the x-1 snapshot only.
-    for col in ("status", "chance_of_playing_next_round"):
-        base["prev_" + col] = grp[col].shift(1)
-        base["prev_" + col] = base["prev_" + col].fillna(base[col])
+    # Carry pre-deadline availability from the x-1 snapshot only. A first
+    # snapshot has no earlier status (its own is post-GW: leaky), so it is
+    # treated as available.
+    prev_status = grp["status"].shift(1)
     base["avail_flag"] = np.where(
-        base["prev_status"] == "a",
+        prev_status.isna() | (prev_status == "a"),
         100.0,
-        base["prev_chance_of_playing_next_round"].fillna(0.0),
+        grp["chance_of_playing_next_round"].shift(1).fillna(0.0),
     )
     return base
+
+
+def season_history(data: dict) -> pd.DataFrame:
+    """player_history_features over every loaded snapshot of one season."""
+    base = pd.concat([data["playerstats"][gw][REQUIRED_PLAYERSTAT_COLS].assign(season=data["season"])
+                      for gw in data["finished_gws"]], ignore_index=True)
+    return player_history_features(base)
+
+
+def season_end_features(hist: pd.DataFrame, players: pd.DataFrame) -> dict[int, dict[str, float]]:
+    """player_code -> PREV_SEASON_COLS from the season's last snapshot."""
+    last = hist.sort_values("gw").groupby("id").tail(1).set_index("id")
+    mins = last["minutes"]
+    apps = last["prev_apps"] + last["_app"]
+    tab = pd.DataFrame({
+        "ps_minutes": mins,
+        "ps_points_per_game": np.where(apps > 0, last["total_points"] / apps.where(apps > 0, 1), 0.0),
+        **{dst: np.where(mins > 0, last[src] * 90.0 / mins.where(mins > 0, 1), 0.0)
+           for src, dst in PREV_SEASON_PER90.items()},
+        "has_prev_season": 1.0,
+    }, index=last.index)
+    tab.index = tab.index.map(players.set_index("player_id")["player_code"])
+    tab = tab[tab.index.notna()]
+    tab.index = tab.index.astype(int)
+    return tab[~tab.index.duplicated()].to_dict("index")
 
 
 # Team form = means over each team's last FORM_WINDOW PL matches. The window
@@ -344,12 +408,13 @@ def rest_entries(data: dict) -> pd.DataFrame:
 
 
 def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame,
-                  form_log: pd.DataFrame) -> pd.DataFrame:
+                  form_log: pd.DataFrame, prev_season: dict[int, dict[str, float]]) -> pd.DataFrame:
     season = data["season"]
     snap = data["playerstats"][x]
     th = data["team_history"]
     thx = th[th["gw"] == x].set_index("player_id")["team_code"]
-    players_pos = data["players"].set_index("player_id")["position"]
+    players = data["players"].set_index("player_id")
+    players_pos, end_team, player_code = players["position"], players["team_code"], players["player_code"]
 
     # --- fixtures of GW x (finished prem matches only; unfinished rows excluded) ---
     prx = finished_prem_rows(data["matches"][x]).copy()
@@ -385,7 +450,6 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
 
     # --- rest timeline from snapshots <= x-1 ---
     tl = timeline[timeline["snap_gw"] <= x - 1]
-    assert int(tl["snap_gw"].max()) <= x - 1
     team_kos: dict[int, list[int]] = {}
     for t, g in tl.groupby("team"):
         # int64 NANOSECONDS (source is datetime64[us, UTC]; astype(int64) would be micros).
@@ -397,8 +461,8 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
     out_rows = []
     for _, r in snap.iterrows():
         pid = int(r["id"])
-        team = int(thx.get(pid, data["players"].set_index("player_id")["team_code"].get(pid, 0)))
-        h = hx.loc[pid] if pid in hx.index else None
+        team = int(thx.get(pid, end_team.get(pid, 0)))
+        h = hx.loc[pid]
         fix = fixtures.get(team, [])
         n_fix = len(fix)
         own_feat, opp_feat = team_feats(team, fix)
@@ -419,33 +483,25 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
         else:
             rest_days, n14, first = FIRST_MATCH_REST_DAYS, 0, 1
 
-        if h is None:  # no prior snapshot: zero history, carry current values
-            hist_feat = {
-                "prev_minutes_total": 0.0, "prev_apps": 0, "prev_starts_rate": 0.0,
-                "avg_minutes_last5": 0.0, "minutes_last5_sum": 0.0,
-                "avg_points_last5": 0.0, "points_per_game_recomputed": 0.0,
-                **{per90_col(b): 0.0 for b in PER90_BASES},
-                "avail_flag": 100.0 if r["status"] == "a" else _num(
-                    r["chance_of_playing_next_round"]),
-            }
-        else:
-            hist_feat = {
-                "prev_minutes_total": _num(h["prev_minutes_total"]),
-                "prev_apps": int(h["prev_apps"]),
-                "prev_starts_rate": _num(h["prev_starts_rate"]),
-                "avg_minutes_last5": _num(h["avg_minutes_last5"]),
-                "minutes_last5_sum": _num(h["minutes_last5_sum"]),
-                "avg_points_last5": _num(h["avg_points_last5"]),
-                "points_per_game_recomputed": _num(h["points_per_game_recomputed"]),
-                **{per90_col(b): _num(h[per90_col(b)]) for b in PER90_BASES},
-                "avail_flag": _num(h["avail_flag"]),
-            }
+        hist_feat = {
+            "prev_minutes_total": _num(h["prev_minutes_total"]),
+            "prev_apps": int(h["prev_apps"]),
+            "prev_starts_rate": _num(h["prev_starts_rate"]),
+            "avg_minutes_last5": _num(h["avg_minutes_last5"]),
+            "minutes_last5_sum": _num(h["minutes_last5_sum"]),
+            "avg_points_last5": _num(h["avg_points_last5"]),
+            "points_per_game_recomputed": _num(h["points_per_game_recomputed"]),
+            **{per90_col(b): _num(h[per90_col(b)]) for b in PER90_BASES},
+            "avail_flag": _num(h["avail_flag"]),
+        }
+        code = player_code.get(pid)
+        prev_feat = prev_season.get(int(code), PREV_SEASON_ZERO) if pd.notna(code) else PREV_SEASON_ZERO
         pos = POSITIONS.get(str(players_pos.get(pid, "")), None)
         row = {
             "season": season, "player_id": pid, "web_name": r["web_name"],
             "gw": x, "team_code": team,
             "n_fixtures": n_fix, "is_dgw": int(n_fix == 2),
-            **hist_feat,
+            **hist_feat, **prev_feat,
             **{f"pos_{v}": int(pos == v) for v in ("GKP", "DEF", "MID", "FWD")},
             **opp_feat, "home_frac": home_frac, **own_feat,
             "rest_days": rest_days, "n_matches_14d": n14,
@@ -460,21 +516,19 @@ def build() -> pd.DataFrame:
     all_frames = []
     expected_counts: dict[str, int] = {}
     prev_log: pd.DataFrame | None = None
+    prev_season: dict[int, dict[str, float]] = {}
     for season in SEASONS:
         data = load_season(season)
-        base_parts = []
-        for gw in data["finished_gws"]:
-            ps = data["playerstats"][gw][REQUIRED_PLAYERSTAT_COLS].copy()
-            ps["season"] = season
-            base_parts.append(ps)
-        base = pd.concat(base_parts, ignore_index=True)
-        hist = player_history_features(base)
+        hist = season_history(data)
         timeline = rest_entries(data)
-        labeled = [gw for gw in data["finished_gws"] if gw > 1]
+        # Label only complete GWs: a partly played GW has missing points and
+        # fixtures. GW1 is labeled: previous-season features are its prior.
+        labeled = [gw for gw in data["finished_gws"] if fully_finished(data["matches"][gw])]
         log = team_match_log(data["matches"])
         form_log = log if prev_log is None else pd.concat([prev_log, log], ignore_index=True)
-        frames = [build_gw_rows(data, x, hist, timeline, form_log) for x in labeled]
+        frames = [build_gw_rows(data, x, hist, timeline, form_log, prev_season) for x in labeled]
         prev_log = log
+        prev_season = season_end_features(hist, data["players"])
         season_df = pd.concat(frames, ignore_index=True)
         # build_gw_rows emits one row per GW-x snapshot player; any silent
         # drop (bad team join, fixture miss) shows up here as a count mismatch.

@@ -92,8 +92,10 @@ def load_dataset(path: Path = OUT_PATH) -> pd.DataFrame:
     missing = [c for c in FEATURE_COLS + [TARGET_COL] if c not in df.columns]
     if missing:
         raise RuntimeError(f"{path} missing columns: {missing}")
-    if int(df[FEATURE_COLS].isna().sum().sum()) > 0:
-        raise RuntimeError(f"{path} has NaN in feature columns.")
+    ps = set(PREV_SEASON_COLS)  # NaN there = no PL history; XGBoost handles missing natively.
+    solid = [c for c in FEATURE_COLS if c not in ps]
+    if int(df[solid].isna().sum().sum()) > 0:
+        raise RuntimeError(f"{path} has NaN outside prev-season columns.")
     return df
 
 

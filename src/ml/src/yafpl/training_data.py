@@ -60,12 +60,14 @@ REQUIRED_PLAYERSTAT_COLS = list(dict.fromkeys(
 ))
 
 # Previous-season end totals per player_code (stable across seasons). They give
-# GW1 and early GWs a prior; has_prev_season=0 marks players with no PL season.
+# GW1 and early GWs a prior. A player with no PL history (new signing, promoted
+# squad, or a season with no curated prior) is MISSING, not zero: zero reads as
+# a known benchwarmer, so those rows carry NaN and XGBoost learns the branch.
 PREV_SEASON_PER90 = {"expected_goals": "ps_xg_per90", "expected_assists": "ps_xa_per90",
                      "bps": "ps_bps_per90", "expected_goals_conceded": "ps_xgc_per90",
                      "saves": "ps_saves_per90"}
-PREV_SEASON_COLS = ("ps_minutes", "ps_points_per_game", *PREV_SEASON_PER90.values(), "has_prev_season")
-PREV_SEASON_ZERO = {c: 0.0 for c in PREV_SEASON_COLS}
+PREV_SEASON_COLS = ("ps_minutes", "ps_points_per_game", *PREV_SEASON_PER90.values())
+PREV_SEASON_MISSING = {c: float("nan") for c in PREV_SEASON_COLS}
 
 
 def _num(v) -> float:
@@ -347,7 +349,6 @@ def season_end_features(hist: pd.DataFrame, players: pd.DataFrame) -> dict[int, 
         "ps_points_per_game": np.where(apps > 0, last["total_points"] / apps.where(apps > 0, 1), 0.0),
         **{dst: np.where(mins > 0, last[src] * 90.0 / mins.where(mins > 0, 1), 0.0)
            for src, dst in PREV_SEASON_PER90.items()},
-        "has_prev_season": 1.0,
     }, index=last.index)
     tab.index = tab.index.map(players.set_index("player_id")["player_code"])
     tab = tab[tab.index.notna()]
@@ -495,7 +496,7 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
             "avail_flag": _num(h["avail_flag"]),
         }
         code = player_code.get(pid)
-        prev_feat = prev_season.get(int(code), PREV_SEASON_ZERO) if pd.notna(code) else PREV_SEASON_ZERO
+        prev_feat = prev_season.get(int(code), PREV_SEASON_MISSING) if pd.notna(code) else PREV_SEASON_MISSING
         pos = POSITIONS.get(str(players_pos.get(pid, "")), None)
         row = {
             "season": season, "player_id": pid, "web_name": r["web_name"],
@@ -544,14 +545,17 @@ def build() -> pd.DataFrame:
     df = df.sort_values(["season", "gw", "player_id"]).reset_index(drop=True)
     df["is_dgw"] = df["is_dgw"].astype(int)
     df["n_fixtures"] = df["n_fixtures"].astype(int)
-    df = df.fillna(0)
-    assert int(df.isna().sum().sum()) == 0, "NaNs remain after fill."
+    # NaN stays only in PREV_SEASON_COLS (no PL history); every other column
+    # must be complete, so stray NaN there is filled and asserted away.
+    non_ps = [c for c in df.columns if c not in PREV_SEASON_COLS]
+    df[non_ps] = df[non_ps].fillna(0)
+    assert int(df[non_ps].isna().sum().sum()) == 0, "NaNs remain after fill."
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(OUT_PATH, index=False)
     for season, n in expected_counts.items():
         print(f"{season}: {n} rows")
-    print(f"NaN count after fill: {int(df.isna().sum().sum())}")
+    print(f"Rows without prev-season data: {int(df['ps_minutes'].isna().sum())}")
     print(f"Wrote {OUT_PATH} ({len(df)} rows, {len(df.columns)} cols)")
     return df
 

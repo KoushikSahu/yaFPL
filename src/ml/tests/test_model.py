@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-
+from yafpl.training_data import CUMULATIVE_STATS, FORM_COLS, PREV_SEASON_COLS
 from yafpl.model import FEATURE_COLS, TARGET_COL
-from yafpl.training_data import CUMULATIVE_STATS, FORM_COLS
 
 from yafpl.predict import build_prediction_frame, rollforward_avg_last5
 
@@ -122,7 +121,10 @@ def test_blank_gw_row():
     for col in opp_cols:  # ...and are identical for every blank row
         assert frame[col].notna().all()
         assert frame[col].nunique() == 1
-    assert bool(frame[FEATURE_COLS].notna().all().all())
+    non_ps = [c for c in FEATURE_COLS if c not in PREV_SEASON_COLS]
+    assert bool(frame[non_ps].notna().all().all())
+    # No prev-season data passed -> the prior must be missing, not zeros.
+    assert bool(frame[list(PREV_SEASON_COLS)].isna().all().all())
 
 
 def test_dgw_single_row():

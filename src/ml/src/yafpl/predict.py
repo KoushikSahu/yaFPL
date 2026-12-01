@@ -34,7 +34,7 @@ from yafpl.training_data import (
     FORM_COLS,
     PER90_BASES,
     POSITIONS,
-    PREV_SEASON_ZERO,
+    PREV_SEASON_MISSING,
     SEASONS,
     _num,
     fully_finished,
@@ -218,7 +218,7 @@ def build_prediction_frame(
     History features come from event-live per-GW rows through the last finished
     GW (see _history_from_values; players with no finished GWs get
     debutant_history zeros). ``prev_season`` maps player ``code`` to
-    PREV_SEASON_COLS (zeros when absent). Team form comes from ``team_aux``;
+    PREV_SEASON_COLS (NaN when absent, i.e. no PL history). Team form comes from ``team_aux``;
     rest features come from each team's own target kickoff against its
     ``team_aux`` kickoff timeline plus all PL fixtures before it. Blank GWs are
     NOT dropped -- they get one row with n_fixtures=0 and league-average
@@ -319,7 +319,7 @@ def build_prediction_frame(
         pos = ELEMENT_TYPE_POS.get(e.get("element_type"))
         out_rows.append({
             "player_id": pid, "web_name": e.get("web_name"), "team_code": code,
-            **hist, **prev_season.get(e.get("code"), PREV_SEASON_ZERO),
+            **hist, **prev_season.get(e.get("code"), PREV_SEASON_MISSING),
             **{f"pos_{v}": int(pos == v) for v in POS_ORDER},
             **team_cache[code],
         })

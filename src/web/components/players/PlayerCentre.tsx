@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { ListBundle, ListPlayer, Pos } from "@/lib/types";
 import { Header } from "@/components/nav/Header";
+import { SearchIcon } from "@/components/SearchIcon";
 import { PlayerFilters } from "./PlayerFilters";
 import { PlayerRow } from "./PlayerRow";
 
@@ -32,15 +33,6 @@ function priceBounds(players: ListPlayer[]) {
     PMIN: Math.floor(Math.min(...prices) * 2) / 2,
     PMAX: Math.ceil(Math.max(...prices) * 2) / 2,
   };
-}
-
-function SearchIcon({ size, strokeWidth, className }: { size: number; strokeWidth: number; className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <circle cx="11" cy="11" r="8" />
-      <path d="M21 21l-4.35-4.35" />
-    </svg>
-  );
 }
 
 export function PlayerCentre({ data }: { data: ListBundle | null }) {
@@ -79,19 +71,24 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
     };
   }, [filtersOpen]);
 
+  const searchIndex = useMemo(() => players.map((p) => [norm(p.name), norm(p.team)] as const), [players]);
+
   const list = useMemo(() => {
     const needle = norm(search.trim());
     return players
-      .filter((p) =>
-        (!needle || norm(p.name).includes(needle) || norm(p.team).includes(needle)) &&
-        (pos.length === 0 || pos.includes(p.pos)) &&
-        (clubs.length === 0 || clubs.includes(p.club)) &&
-        p.price <= maxPrice + 1e-9 &&
-        (!fitOnly || p.fit) &&
-        (!diffOnly || p.own < 20),
-      )
+      .filter((p, i) => {
+        const [name, team] = searchIndex[i];
+        return (
+          (!needle || name.includes(needle) || team.includes(needle)) &&
+          (pos.length === 0 || pos.includes(p.pos)) &&
+          (clubs.length === 0 || clubs.includes(p.club)) &&
+          p.price <= maxPrice + 1e-9 &&
+          (!fitOnly || p.fit) &&
+          (!diffOnly || p.own < 20)
+        );
+      })
       .sort(SORTS[sort].cmp);
-  }, [players, search, pos, clubs, maxPrice, fitOnly, diffOnly, sort]);
+  }, [players, searchIndex, search, pos, clubs, maxPrice, fitOnly, diffOnly, sort]);
 
   const resetFilters = () => {
     setPos([]);

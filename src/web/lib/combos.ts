@@ -1,10 +1,9 @@
-import type { Player, Pos } from "./types";
+import { MAX_PER_CLUB, type Player, type Pos } from "./types";
 
 export type Combo = { picks: Player[]; cost: number; meta: number };
 
 const POOL = 14;
 const TOP = 5;
-const MAX_PER_CLUB = 3;
 const MAX_SLOTS_FOR_SEARCH = 6;
 const EPS = 1e-9;
 
@@ -33,6 +32,8 @@ export function computeCombos(players: Player[], squad: Player[], need: Pos[], b
     return [...pools.values()].flatMap((pool) => (pool[0] ? [{ picks: [pool[0]], cost: pool[0].price, meta: pool[0].meta }] : []));
   }
 
+  const maxRem = Array<number>(need.length + 1).fill(0);
+  for (let i = need.length - 1; i >= 0; i--) maxRem[i] = maxRem[i + 1] + (pools.get(need[i])?.[0]?.meta ?? 0);
   const top: Combo[] = [];
   const chosen: Player[] = [];
   const dfs = (i: number, start: number, cost: number, meta: number) => {
@@ -45,6 +46,7 @@ export function computeCombos(players: Player[], squad: Player[], need: Pos[], b
       if (top.length > TOP) top.pop();
       return;
     }
+    if (top.length === TOP && meta + maxRem[i] <= top[TOP - 1].meta - EPS) return;
     const pool = pools.get(need[i])!;
     // Same position as the previous slot: only later indices, so each set appears once.
     const j0 = i > 0 && need[i] === need[i - 1] ? start : 0;
@@ -72,11 +74,19 @@ export function computeTransfers(players: Player[], squad: Player[], budget: num
   for (const p of squad) clubs.set(p.club, (clubs.get(p.club) ?? 0) + 1);
   const all: Transfer[] = [];
   for (const out of squad) {
+    // Only the best 5 incoming players per outgoing player can ever be selected: at most 4
+    // earlier transfers can block their incoming players before a 6th would be reached.
+    const best: Player[] = [];
     for (const p of players) {
       if (p.pos !== out.pos || inSquad.has(p.id) || p.meta <= out.meta || p.price > budget + out.price + EPS) continue;
       if ((clubs.get(p.club) ?? 0) - (p.club === out.club ? 1 : 0) >= MAX_PER_CLUB) continue;
-      all.push({ out, in: p, gain: p.meta - out.meta });
+      let k = best.length;
+      while (k > 0 && best[k - 1].meta < p.meta) k--;
+      if (k >= TOP) continue;
+      best.splice(k, 0, p);
+      if (best.length > TOP) best.pop();
     }
+    for (const p of best) all.push({ out, in: p, gain: p.meta - out.meta });
   }
   all.sort((a, b) => b.gain - a.gain);
   const usedOut = new Set<number>();

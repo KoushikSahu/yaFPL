@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from "react";
+import { initials } from "@/lib/format";
 import type { ListPlayer } from "@/lib/types";
 
 const CHIP = "inline-flex items-center gap-1.5 text-xs font-semibold border border-border rounded-lg px-[9px] py-1 text-fg bg-white whitespace-nowrap";
@@ -7,10 +8,6 @@ const DIFF_DOT: Record<number, string> = { 1: "bg-[#0a6b47]", 2: "bg-green", 3: 
 const DIR_TEXT = { up: "text-green", down: "text-[#cf3a3a]", flat: "text-muted font-medium" };
 const DIR_BAR = { up: "bg-green", down: "bg-[#cf3a3a]", flat: "bg-muted" };
 const META_TITLE = "yaFPL Meta rating: weighted expected points over the next 5 gameweeks (0–10)";
-
-function initials(name: string) {
-  return name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-}
 
 function ptsClass(pts: number) {
   if (pts >= 5) return "bg-fg border-fg text-bg";

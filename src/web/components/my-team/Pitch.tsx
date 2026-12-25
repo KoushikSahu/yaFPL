@@ -1,4 +1,4 @@
-import { type DragEvent, type Dispatch, useState } from "react";
+import { memo, type DragEvent, type Dispatch, useMemo, useState } from "react";
 import type { Player } from "@/lib/types";
 import { EmptySlot, FOCUS, Slot } from "./Slot";
 import { type Action, type Role, type Row, type State, countPos, dropIssue, dropNoop, oppAt, starters, xiIssues, xpAt } from "./state";
@@ -30,7 +30,7 @@ function lineSlots(xi: Player[]) {
   return f;
 }
 
-export function Pitch({ rows, gi, state, drag, dispatch, setDragId, onDrop, onOpen }: Props) {
+export const Pitch = memo(function Pitch({ rows, gi, state, drag, dispatch, setDragId, onDrop, onOpen }: Props) {
   const xi = starters(rows).map((r) => r.p);
   const gk = xi.find((p) => p.pos === "GKP");
   const slots = lineSlots(xi);
@@ -78,17 +78,29 @@ export function Pitch({ rows, gi, state, drag, dispatch, setDragId, onDrop, onOp
   };
 
   // Drop zone: highlights red when the drag cannot land there, gold when it can.
-  const [over, setOver] = useState<string | null>(null);
+  const [over, setOver] = useState<{ zone: Role; ok: boolean } | null>(null);
   const target = (t: EventTarget) => {
     const id = (t as HTMLElement).closest("[data-pid]")?.getAttribute("data-pid");
     return id ? Number(id) : undefined;
   };
+  // Validity for every card (and the zone background) only changes with the drag, rows or budget — not on each dragOver event.
+  const drops = useMemo(() => {
+    if (!drag) return null;
+    const mapZone = (to: Role) => {
+      const m = new Map<number | undefined, { zone: Role; ok: boolean } | null>();
+      const check = (w?: number) =>
+        dropNoop(rows, drag, to, w) ? null : { zone: to, ok: !dropIssue(rows, drag, to, w, state.budget) };
+      m.set(undefined, check());
+      for (const r of rows) m.set(r.p.id, check(r.p.id));
+      return m;
+    };
+    return { S: mapZone("S"), B: mapZone("B") };
+  }, [drag, rows, state.budget]);
   const zone = (to: Role) => ({
     onDragOver: (e: DragEvent) => {
-      if (!drag) return;
+      if (!drag || !drops) return;
       e.preventDefault();
-      const w = target(e.target);
-      setOver(dropNoop(rows, drag, to, w) ? null : `${to}${dropIssue(rows, drag, to, w, state.budget) ? "!" : ""}`);
+      setOver(drops[to].get(target(e.target)) ?? null);
     },
     onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); },
     onDrop: (e: DragEvent) => {
@@ -98,7 +110,7 @@ export function Pitch({ rows, gi, state, drag, dispatch, setDragId, onDrop, onOp
     },
   });
   const zoneCls = (to: Role) =>
-    !drag || over?.[0] !== to ? "" : over.endsWith("!") ? "bg-red-600/55 outline-2 outline-red-300" : "bg-[#ffd54a]/20 outline-2 outline-[#ffd54a]";
+    !drag || over?.zone !== to ? "" : over.ok ? "bg-[#ffd54a]/20 outline-2 outline-[#ffd54a]" : "bg-red-600/55 outline-2 outline-red-300";
 
   return (
     <section id="pitch" className="flex min-h-0 flex-1 flex-col scroll-mt-20 max-[1020px]:flex-none">
@@ -142,4 +154,4 @@ export function Pitch({ rows, gi, state, drag, dispatch, setDragId, onDrop, onOp
       </div>
     </section>
   );
-}
+});

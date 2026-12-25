@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LINKS } from "@/components/nav/links";
 import { MobileNav } from "@/components/nav/MobileNav";
 import { Slideshow } from "@/components/landing/slideshow";
 import "@/components/landing/landing.css";
@@ -67,10 +68,11 @@ export default async function LandingPage() {
         <nav className="relative z-[100] mb-auto flex items-center justify-between">
           <div className="font-display text-[24px] font-bold tracking-[-0.01em] text-fg">yaFPL</div>
           <div className="landing-pill hidden items-center min-[860px]:flex">
-            <Link href="/" className={`${LINK} ${ACTIVE}`}>Home</Link>
-            <Link href="/players" className={LINK}>Players</Link>
-            <Link href="/my-team" className={LINK}>My Team</Link>
-            <Link href="/stats" className={LINK}>Stats For Nerds</Link>
+            {LINKS.map(({ href, label }) => (
+              <Link key={href} href={href} className={href === "/" ? `${LINK} ${ACTIVE}` : LINK}>
+                {label}
+              </Link>
+            ))}
           </div>
           <div className="flex items-center gap-[22px]">
             <Link href="/players" aria-label="Search" className="flex">

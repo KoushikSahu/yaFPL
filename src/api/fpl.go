@@ -27,10 +27,12 @@ func getJSON(ctx context.Context, path string, v any) error {
 	var last error
 	for attempt := range fetchTries {
 		if attempt > 0 {
+			t := time.NewTimer(fetchBackoff << (attempt - 1))
 			select {
 			case <-ctx.Done():
+				t.Stop()
 				return ctx.Err()
-			case <-time.After(fetchBackoff << (attempt - 1)):
+			case <-t.C:
 			}
 		}
 		if last = fetchOnce(ctx, url, v); last == nil {

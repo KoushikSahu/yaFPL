@@ -1,6 +1,6 @@
-import { type Dispatch, useState } from "react";
-import type { Action, Row } from "./state";
-import { MAX_PER_CLUB, POSITIONS, QUOTA, countPos, leftOf, spentOf } from "./state";
+import { memo, type Dispatch, useState } from "react";
+import { MAX_PER_CLUB, POSITIONS } from "@/lib/types";
+import { type Action, type Row, QUOTA, countPos } from "./state";
 
 const STAT = "rounded-xl border border-border bg-bg px-3 py-1.5";
 const STAT_VALUE = "font-display text-[18px] font-bold tracking-[-0.01em] whitespace-nowrap max-[599px]:text-base";
@@ -9,11 +9,9 @@ const CHIP = "rounded-full border px-2 py-0.5 text-center text-[11px] font-semib
 const OK = "border-[#bfe5d2] bg-[#e7f6ee] text-[#0d6c46]";
 const BAD = "border-[#f0c6c6] bg-[#fdeaea] text-[#a33b3b]";
 
-export function Budget({ rows, budget, dispatch }: { rows: Row[]; budget: number; dispatch: Dispatch<Action> }) {
+export const Budget = memo(function Budget({ rows, budget, spent, left, dispatch }: { rows: Row[]; budget: number; spent: number; left: number; dispatch: Dispatch<Action> }) {
   const [draft, setDraft] = useState<string | null>(null); // typed text, committed on blur/Enter
   const ps = rows.map((r) => r.p);
-  const spent = spentOf(ps);
-  const left = leftOf(ps, budget);
   const over = spent > budget + 1e-9;
   const meta = ps.reduce((sum, p) => sum + p.meta, 0);
 
@@ -82,4 +80,4 @@ export function Budget({ rows, budget, dispatch }: { rows: Row[]; budget: number
       </div>
     </section>
   );
-}
+});

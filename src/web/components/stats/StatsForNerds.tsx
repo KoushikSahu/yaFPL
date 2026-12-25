@@ -1,9 +1,10 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { memo, useDeferredValue, useId, useMemo, useState } from "react";
 import { buildChart, linePath } from "@/lib/chart";
 import type { StatPlayer, Stats, Week } from "@/lib/types";
 import { Header } from "@/components/nav/Header";
+import { SearchIcon } from "@/components/SearchIcon";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
 const LABEL = "text-[11px] font-semibold tracking-[0.06em] uppercase text-muted";
@@ -27,15 +28,6 @@ const signed = (v: number) => {
   return `${r > 0 ? "+" : ""}${r.toFixed(2)}`;
 };
 
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="text-muted flex-none" aria-hidden="true">
-      <circle cx="11" cy="11" r="8" />
-      <path d="M21 21l-4.35-4.35" />
-    </svg>
-  );
-}
-
 function MetricCard({ label, value, hint, all, note }: { label: string; value: string; hint?: string; all: string; note: string }) {
   return (
     <div className={`${CARD} flex flex-col gap-1.5`}>
@@ -48,7 +40,7 @@ function MetricCard({ label, value, hint, all, note }: { label: string; value: s
   );
 }
 
-function ErrorChart({ weeks }: { weeks: Week[] }) {
+const ErrorChart = memo(function ErrorChart({ weeks }: { weeks: Week[] }) {
   const id = useId();
   const chart = buildChart(weeks.map((w) => w.gw), weeks.flatMap((w) => [w.mae, w.rmse]), BOX);
   const first = weeks[0].gw;
@@ -105,7 +97,7 @@ function ErrorChart({ weeks }: { weeks: Week[] }) {
       </div>
     </div>
   );
-}
+});
 
 function SortHeader({ label, k, sort, onSort }: { label: string; k: SortKey; sort: Sort; onSort: (k: SortKey) => void }) {
   const active = sort.key === k;
@@ -130,16 +122,17 @@ function Empty({ title, body }: { title: string; body: string }) {
 
 export function StatsForNerds({ data }: { data: Stats | null }) {
   const [query, setQuery] = useState("");
+  const search = useDeferredValue(query);
   const [sort, setSort] = useState<Sort>({ key: "xp", dir: -1 });
 
   // Delivered order is xp desc, so the default sort matches the API.
   const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = search.trim().toLowerCase();
     const get = GETTERS[sort.key];
     return (data?.players ?? [])
       .filter((p) => !needle || p.name.toLowerCase().includes(needle))
       .sort((a, b) => (get(a) - get(b)) * sort.dir);
-  }, [data, query, sort]);
+  }, [data, search, sort]);
 
   const onSort = (key: SortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: -1 }));
@@ -195,7 +188,7 @@ export function StatsForNerds({ data }: { data: Stats | null }) {
               <div className="flex flex-wrap items-center gap-3 mb-4">
                 <h2 className="font-display text-xl font-bold tracking-[-0.01em] text-fg">Gameweek {last.gw} players{data.partial ? " *partial" : ""}</h2>
                 <label className="ml-auto min-w-[220px] flex items-center gap-2.5 border border-border rounded-full px-4 py-2 bg-surface">
-                  <SearchIcon />
+                  <SearchIcon className="text-muted flex-none" />
                   <input
                     type="search"
                     aria-label="Search players"
@@ -233,7 +226,7 @@ export function StatsForNerds({ data }: { data: Stats | null }) {
                     {rows.length === 0 && (
                       <tr>
                         <td colSpan={6} className="px-3 py-6 text-center text-muted">
-                          {query ? `No players match “${query}”.` : "No player rows for this gameweek."}
+                          {search ? `No players match “${search}”.` : "No player rows for this gameweek."}
                         </td>
                       </tr>
                     )}

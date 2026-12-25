@@ -35,8 +35,17 @@ export function PlayerSheet({ p, role, captain, vice, gi, selGw, dispatch, onRep
     <dialog
       ref={ref}
       aria-label={p.name}
-      onClose={onClose}
-      onClick={(e) => { if (e.target === e.currentTarget) ref.current?.close(); }}
+      onCancel={(e) => {
+        e.preventDefault();
+        ref.current?.close();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          ref.current?.close();
+          onClose();
+        }
+      }}
       className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-full overflow-y-auto rounded-t-2xl border-0 bg-white p-0 text-[#111] backdrop:bg-black/40"
     >
       <div className="grid gap-2.5 p-5">

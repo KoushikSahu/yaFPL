@@ -30,16 +30,18 @@ from yafpl.model import FEATURE_COLS
 from yafpl.paths import MODEL_PATH, PREDICTIONS_DIR
 from yafpl.training_data import (
     CUMULATIVE_STATS,
-    FIRST_MATCH_REST_DAYS,
+    DAY_NS,
     FORM_COLS,
     PER90_BASES,
     POSITIONS,
     PREV_SEASON_MISSING,
     SEASONS,
-    _num,
     fully_finished,
+    kickoff_to_ns,
     load_season,
+    num,
     per90_col,
+    rest_days_from_timeline,
     rest_entries,
     rolling_form,
     season_end_features,
@@ -51,7 +53,6 @@ from yafpl.training_data import (
 MODEL_DEFAULT = MODEL_PATH  # alias kept for --model default
 PREDICTIONS_DEFAULT = PREDICTIONS_DIR
 LAST_GW = 38
-DAY_NS = 86_400_000_000_000
 # Kickoffs older than this before the first fixture belong to last season;
 # training timelines never cross a season, so prediction drops them too.
 SEASON_START_MARGIN_NS = 30 * DAY_NS
@@ -60,68 +61,17 @@ ELEMENT_TYPE_POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 POS_ORDER = list(POSITIONS.values())
 IDENTITY_COLS = ["player_id", "web_name", "team_code"]
 
+log = logging.getLogger(__name__)
+
 
 def _mean(xs: Sequence[float], default: float = 0.0) -> float:
     return float(sum(xs) / len(xs)) if xs else default
 
 
-def kickoff_to_ns(v) -> int | None:
-    """A kickoff timestamp -> int64 nanoseconds, None if missing/unparseable.
-
-    Same units as the sorted kickoff timelines the rest-day math searchsorts
-    over (mirrors the units in training_data.build_gw_rows).
-    """
-    try:
-        t = pd.Timestamp(v)
-    except (ValueError, TypeError):
-        return None
-    if pd.isna(t):
-        return None
-    try:
-        return int(t.as_unit("ns").value)
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
-def rest_days_from_timeline(arr: np.ndarray, target_ko_ns: int | None) -> tuple[float, int, int]:
-    """Rest features for a fixture at ``target_ko_ns`` given past kickoffs ``arr``.
-
-    ``arr``: sorted int64-ns kickoffs of all competitions played so far.
-    Returns (rest_days, n_matches_14d, is_first_match); unknown kickoff ->
-    season-start defaults, matching training_data.build_gw_rows.
-    """
-    if target_ko_ns is None:
-        return FIRST_MATCH_REST_DAYS, 0, 1
-    i = int(np.searchsorted(arr, target_ko_ns, side="left"))
-    if i > 0:
-        rest_days = float((target_ko_ns - int(arr[i - 1])) / DAY_NS)
-        n14 = int(i - int(np.searchsorted(arr, target_ko_ns - 14 * DAY_NS, side="left")))
-        return rest_days, n14, 0
-    return FIRST_MATCH_REST_DAYS, 0, 1
-
-
-def actual_points_by_player(lives: dict[int, dict]) -> dict[int, list[float]]:
-    """GW-ordered per-player event points from event-live payloads."""
-    per: dict[int, list[float]] = {}
-    for gw in sorted(lives, key=lambda g: int(g)):
-        for e in ((lives[gw] or {}).get("elements", []) or []):
-            try:
-                pid = int(e.get("id"))
-            except (TypeError, ValueError):
-                continue
-            stats = e.get("stats") or {}
-            per.setdefault(pid, []).append(_num(stats.get("total_points", e.get("total_points"))))
-    return per
-
-
-def rollforward_avg_last5(actual: Sequence[float], preds: Sequence[float]) -> float:
-    """Mean of the last <=5 values of actuals followed by earlier predictions."""
-    tail = [*list(actual), *list(preds)][-5:]
-    return float(sum(tail) / len(tail)) if tail else 0.0
-
-
-def _per_gw_values(lives: dict[int, dict]) -> dict[int, dict[str, list[float]]]:
-    """Per-player per-GW stats from event-live payloads, in GW order.
+def _lives_values(
+    lives: dict[int, dict],
+) -> tuple[dict[int, dict[str, list[float]]], dict[int, list[float]]]:
+    """Per-player per-GW stats and event points from event-live payloads, in GW order.
 
     Event-live rows are already per-GW (one entry per finished GW), unlike the
     cumulative snapshots training diffs -- so no differencing is needed. Each
@@ -129,6 +79,7 @@ def _per_gw_values(lives: dict[int, dict]) -> dict[int, dict[str, list[float]]]:
     sorted finished GWs and feed _history_from_values below.
     """
     per: dict[int, dict[str, list[float]]] = {}
+    actual: dict[int, list[float]] = {}
     for gw in sorted(lives, key=lambda g: int(g)):
         for e in ((lives[gw] or {}).get("elements", []) or []):
             try:
@@ -139,9 +90,27 @@ def _per_gw_values(lives: dict[int, dict]) -> dict[int, dict[str, list[float]]]:
             entry = per.setdefault(
                 pid, {src: [] for src in CUMULATIVE_STATS} | {"event_points": []})
             for src in CUMULATIVE_STATS:
-                entry[src].append(_num(stats.get(src)))
-            entry["event_points"].append(_num(stats.get("total_points", e.get("total_points"))))
-    return per
+                entry[src].append(num(stats.get(src)))
+            pts = num(stats.get("total_points", e.get("total_points")))
+            entry["event_points"].append(pts)
+            actual.setdefault(pid, []).append(pts)
+    return per, actual
+
+
+def actual_points_by_player(lives: dict[int, dict]) -> dict[int, list[float]]:
+    """GW-ordered per-player event points from event-live payloads."""
+    return _lives_values(lives)[1]
+
+
+def rollforward_avg_last5(actual: Sequence[float], preds: Sequence[float]) -> float:
+    """Mean of the last <=5 values of actuals followed by earlier predictions."""
+    tail = [*list(actual), *list(preds)][-5:]
+    return _mean(tail)
+
+
+def _per_gw_values(lives: dict[int, dict]) -> dict[int, dict[str, list[float]]]:
+    """Per-player per-GW stats from event-live payloads, in GW order."""
+    return _lives_values(lives)[0]
 
 
 def _history_from_values(
@@ -203,44 +172,11 @@ def _normalize_aux(team_aux: pd.DataFrame | None) -> dict[int, dict]:
     return {int(code): row for code, row in team_aux.to_dict("index").items()}
 
 
-def build_prediction_frame(
-    *,
-    bootstrap: dict,
-    lives: dict[int, dict],
-    fixtures_all: list[dict],
-    team_aux: pd.DataFrame,
-    target_gw: int,
-    prev_season: dict[int, dict[str, float]] | None = None,
-    avg_last5_override: dict[int, float] | None = None,
-) -> pd.DataFrame:
-    """One row per bootstrap player for ``target_gw`` (FEATURE_COLS + identities).
-
-    History features come from event-live per-GW rows through the last finished
-    GW (see _history_from_values; players with no finished GWs get
-    debutant_history zeros). ``prev_season`` maps player ``code`` to
-    PREV_SEASON_COLS (NaN when absent, i.e. no PL history). Team form comes from ``team_aux``;
-    rest features come from each team's own target kickoff against its
-    ``team_aux`` kickoff timeline plus all PL fixtures before it. Blank GWs are
-    NOT dropped -- they get one row with n_fixtures=0 and league-average
-    opponent features. ``avg_last5_override`` replaces avg_points_last5 for
-    horizon GWs beyond the first; history is otherwise frozen.
-    """
-    lives = lives or {}
-    fixtures_all = fixtures_all or []
-    override = avg_last5_override or {}
-    prev_season = prev_season or {}
-    aux = _normalize_aux(team_aux)
-
-    # Live id -> code ONLY via bootstrap.teams matched on id (never pulse_id).
-    id_to_code: dict[int, int] = {}
-    for t in bootstrap.get("teams", []) or []:
-        try:
-            id_to_code[int(t["id"])] = int(t["code"])
-        except (TypeError, ValueError, KeyError):
-            continue
-
-    # --- fixtures of the target GW + PL kickoffs of every fixture ---
-    team_fix: dict[int, list[dict]] = {}
+def _scan_fixtures(
+    fixtures_all: list[dict], id_to_code: dict[int, int],
+) -> tuple[dict[int, dict[int, list[dict]]], dict[int, int | None], dict[int, set[int]]]:
+    """One pass over fixtures: per-event team fixtures, GW min kickoff, kickoffs."""
+    team_fix_by_event: dict[int, dict[int, list[dict]]] = {}
     kos_by_team: dict[int, set[int]] = {}
     for f in fixtures_all:
         try:
@@ -257,13 +193,53 @@ def build_prediction_frame(
             ev = int(f["event"]) if f.get("event") is not None else None
         except (TypeError, ValueError):
             continue
-        if ev != target_gw:
-            continue
         ko = pd.to_datetime(f.get("kickoff_time"), utc=True, errors="coerce")
+        team_fix = team_fix_by_event.setdefault(ev, {})
         team_fix.setdefault(h, []).append({"opp": a, "home": 1, "ko": ko})
         team_fix.setdefault(a, []).append({"opp": h, "home": 0, "ko": ko})
-    gw_kos = [f["ko"] for fix in team_fix.values() for f in fix if pd.notna(f["ko"])]
-    xko_gw_ns = kickoff_to_ns(min(gw_kos)) if gw_kos else None
+    xko_by_event: dict[int, int | None] = {}
+    for ev, team_fix in team_fix_by_event.items():
+        gw_kos = [f["ko"] for fix in team_fix.values() for f in fix if pd.notna(f["ko"])]
+        xko_by_event[ev] = kickoff_to_ns(min(gw_kos)) if gw_kos else None
+    return team_fix_by_event, xko_by_event, kos_by_team
+
+
+def _form_tables(
+    aux: dict[int, dict],
+) -> tuple[dict[int, dict[str, float]], dict[str, float], dict[str, float]]:
+    """(per-team form, promoted fallback, league average) in one pass over aux."""
+    sums = {c: 0.0 for c in FORM_COLS}
+    counts = {c: 0 for c in FORM_COLS}
+    for r in aux.values():
+        if pd.notna(r["games"]) and r["games"] > 0:
+            for c in FORM_COLS:
+                if pd.notna(r[c]):
+                    sums[c] += r[c]
+                    counts[c] += 1
+    league_avg = {c: float(sums[c] / counts[c]) if counts[c] else 0.0 for c in FORM_COLS}
+    promoted = {**league_avg, "games": 0.0}  # no PL rows yet, as in training
+    forms = {
+        code: ({c: r[c] for c in FORM_COLS}
+               if pd.notna(r["games"]) and r["games"] > 0 else promoted)
+        for code, r in aux.items()
+    }
+    return forms, promoted, league_avg
+
+
+def _prediction_context(
+    bootstrap: dict, per_gw: dict[int, dict[str, list[float]]],
+    fixtures_all: list[dict], team_aux: pd.DataFrame | None,
+) -> dict:
+    """Horizon-invariant prediction structures, built once per run."""
+    aux = _normalize_aux(team_aux)
+    # Live id -> code ONLY via bootstrap.teams matched on id (never pulse_id).
+    id_to_code: dict[int, int] = {}
+    for t in bootstrap.get("teams", []) or []:
+        try:
+            id_to_code[int(t["id"])] = int(t["code"])
+        except (TypeError, ValueError, KeyError):
+            continue
+    team_fix_by_event, xko_by_event, kos_by_team = _scan_fixtures(fixtures_all, id_to_code)
 
     # Rest timeline: all-competition kickoffs played so far + every PL fixture,
     # so later horizon GWs also count the fixtures before them.
@@ -272,16 +248,71 @@ def build_prediction_frame(
         kos_by_team.setdefault(code, set()).update(
             k for k in r["kickoffs"] if season_start is None or k >= season_start - SEASON_START_MARGIN_NS)
     timelines = {c: np.array(sorted(v), dtype=np.int64) for c, v in kos_by_team.items()}
-    no_kos = np.array([], dtype=np.int64)
+    forms, promoted, league_avg = _form_tables(aux)
 
-    known = [r for r in aux.values() if pd.notna(r["games"]) and r["games"] > 0]
-    league_avg = {c: _mean([r[c] for r in known if pd.notna(r[c])]) for c in FORM_COLS}
-    promoted = {**league_avg, "games": 0.0}  # no PL rows yet, as in training
+    elements = []
+    for e in bootstrap.get("elements", []) or []:
+        try:
+            pid = int(e.get("id"))
+        except (TypeError, ValueError):
+            continue
+        try:
+            code = id_to_code.get(int(e.get("team")), int(e.get("team_code", 0)))
+        except (TypeError, ValueError):
+            code = 0
+        avail = 100.0 if e.get("status") == "a" else num(e.get("chance_of_playing_next_round"))
+        hist = _history_from_values(per_gw[pid], avail) if pid in per_gw else debutant_history(avail)
+        pos = ELEMENT_TYPE_POS.get(e.get("element_type"))
+        elements.append((
+            pid, e.get("web_name"), code, e.get("code"), hist,
+            {f"pos_{v}": int(pos == v) for v in POS_ORDER},
+        ))
+    return {
+        "timelines": timelines,
+        "no_kos": np.array([], dtype=np.int64),
+        "forms": forms,
+        "promoted": promoted,
+        "league_avg": league_avg,
+        "team_fix_by_event": team_fix_by_event,
+        "xko_by_event": xko_by_event,
+        "elements": elements,
+    }
+
+
+def build_prediction_frame(
+    *,
+    bootstrap: dict | None = None,
+    lives: dict[int, dict] | None = None,
+    fixtures_all: list[dict] | None = None,
+    team_aux: pd.DataFrame | None = None,
+    target_gw: int,
+    prev_season: dict[int, dict[str, float]] | None = None,
+    avg_last5_override: dict[int, float] | None = None,
+    context: dict | None = None,
+) -> pd.DataFrame:
+    """One row per bootstrap player for ``target_gw`` (FEATURE_COLS + identities).
+
+    History features come from event-live per-GW rows through the last finished
+    GW (see _history_from_values; players with no finished GWs get
+    debutant_history zeros). ``prev_season`` maps player ``code`` to
+    PREV_SEASON_COLS (NaN when absent, i.e. no PL history). Team form comes from ``team_aux``;
+    rest features come from each team's own target kickoff against its
+    ``team_aux`` kickoff timeline plus all PL fixtures before it. Blank GWs are
+    NOT dropped -- they get one row with n_fixtures=0 and league-average
+    opponent features. ``avg_last5_override`` replaces avg_points_last5 for
+    horizon GWs beyond the first; history is otherwise frozen.
+    """
+    override = avg_last5_override or {}
+    prev_season = prev_season or {}
+    ctx = context if context is not None else _prediction_context(
+        bootstrap or {}, _per_gw_values(lives or {}), fixtures_all or [], team_aux)
+    team_fix = ctx["team_fix_by_event"].get(target_gw, {})
+    xko_gw_ns = ctx["xko_by_event"].get(target_gw)
+    forms, promoted, league_avg = ctx["forms"], ctx["promoted"], ctx["league_avg"]
+    timelines, no_kos = ctx["timelines"], ctx["no_kos"]
 
     def form(code: int) -> dict[str, float]:
-        r = aux.get(code)
-        return ({c: r[c] for c in FORM_COLS} if r and pd.notna(r["games"]) and r["games"] > 0
-                else promoted)
+        return forms.get(code, promoted)
 
     def team_features(code: int) -> dict[str, float]:
         fix = team_fix.get(code, [])
@@ -299,29 +330,16 @@ def build_prediction_frame(
         }
 
     team_cache: dict[int, dict[str, float]] = {}
-    per_gw = _per_gw_values(lives)
     out_rows = []
-    for e in bootstrap.get("elements", []) or []:
-        try:
-            pid = int(e.get("id"))
-        except (TypeError, ValueError):
-            continue
-        try:
-            code = id_to_code.get(int(e.get("team")), int(e.get("team_code", 0)))
-        except (TypeError, ValueError):
-            code = 0
-        avail = 100.0 if e.get("status") == "a" else _num(e.get("chance_of_playing_next_round"))
-        hist = _history_from_values(per_gw[pid], avail) if pid in per_gw else debutant_history(avail)
-        if pid in override:
-            hist["avg_points_last5"] = float(override[pid])
+    for pid, web_name, code, prev_code, base_hist, pos_feat in ctx["elements"]:
+        hist = ({**base_hist, "avg_points_last5": float(override[pid])}
+                if pid in override else base_hist)
         if code not in team_cache:
             team_cache[code] = team_features(code)
-        pos = ELEMENT_TYPE_POS.get(e.get("element_type"))
         out_rows.append({
-            "player_id": pid, "web_name": e.get("web_name"), "team_code": code,
-            **hist, **prev_season.get(e.get("code"), PREV_SEASON_MISSING),
-            **{f"pos_{v}": int(pos == v) for v in POS_ORDER},
-            **team_cache[code],
+            "player_id": pid, "web_name": web_name, "team_code": code,
+            **hist, **prev_season.get(prev_code, PREV_SEASON_MISSING),
+            **pos_feat, **team_cache[code],
         })
     frame = pd.DataFrame(out_rows, columns=IDENTITY_COLS + FEATURE_COLS).sort_values(
         "player_id").reset_index(drop=True)
@@ -337,10 +355,9 @@ def load_model(path: Path) -> xgb.Booster:
 
 def predict_gw(model: xgb.Booster, frame: pd.DataFrame) -> pd.DataFrame:
     """Add clipped `pred_points` ([0, 24]: observed label max; DGW max 19)."""
-    dmat = xgb.DMatrix(frame[FEATURE_COLS].astype(float), feature_names=FEATURE_COLS)
-    out = frame.copy()
-    out["pred_points"] = np.clip(np.asarray(model.predict(dmat), dtype=float), 0.0, 24.0)
-    return out
+    dmat = xgb.DMatrix(frame[FEATURE_COLS], feature_names=FEATURE_COLS)
+    return frame.assign(
+        pred_points=np.clip(np.asarray(model.predict(dmat), dtype=float), 0.0, 24.0))
 
 
 def _latest_season() -> dict:
@@ -352,17 +369,19 @@ def _latest_season() -> dict:
     raise RuntimeError("curated team data unavailable (FPL-Core-Insights).")
 
 
-def build_team_aux() -> pd.DataFrame:
+def build_team_aux(data: dict | None = None) -> pd.DataFrame:
     """Per team code: rolling form after the latest finished matches + the
     sorted int64-ns all-competition kickoff timeline (``kickoffs``).
 
     Form uses this season's plus last season's PL matches, as in training.
     """
-    data = _latest_season()
+    data = _latest_season() if data is None else data
     i = SEASONS.index(data["season"])
-    log = pd.concat([team_match_log(season_matches(s)) for s in SEASONS[max(i - 1, 0):i]]
-                    + [team_match_log(data["matches"])], ignore_index=True)
-    form = rolling_form(log, pd.Timestamp.now(tz="UTC"))
+    matches_log = pd.concat(
+        [team_match_log(season_matches(s)) for s in SEASONS[max(i - 1, 0):i]]
+        + [team_match_log(data["matches"], finished=data.get("finished_prem"))],
+        ignore_index=True)
+    form = rolling_form(matches_log, pd.Timestamp.now(tz="UTC"))
     team_kos: dict[int, list[int]] = {}
     for t, g in rest_entries(data).groupby("team"):
         ns = (pd.to_datetime(g["kickoff"], utc=True).dt.tz_convert("UTC")
@@ -375,21 +394,76 @@ def build_team_aux() -> pd.DataFrame:
     } for code in sorted(data["key_map"])]).set_index("code")
 
 
-def prev_season_table() -> dict[int, dict[str, float]]:
+def prev_season_table(data: dict | None = None) -> dict[int, dict[str, float]]:
     """PREV_SEASON_COLS per player_code from the newest season finished through GW38."""
     for season in reversed(SEASONS):
-        try:
-            data = load_season(season)
-        except (RuntimeError, OSError):
-            continue
-        if max(data["finished_gws"]) == LAST_GW and fully_finished(data["matches"][LAST_GW]):
-            return season_end_features(season_history(data), data["players"])
+        if data is not None and data.get("season") == season:
+            season_data = data
+        else:
+            try:
+                season_data = load_season(season)
+            except (RuntimeError, OSError):
+                continue
+        if max(season_data["finished_gws"]) == LAST_GW and fully_finished(
+                season_data["matches"][LAST_GW]):
+            return season_end_features(season_history(season_data), season_data["players"])
     raise RuntimeError("no complete season found for previous-season features.")
+
+
+def predict_horizon(
+    bootstrap: dict,
+    model: xgb.Booster,
+    *,
+    gw: int,
+    horizon: int,
+    out_dir: Path,
+    context: dict,
+    actuals: dict[int, list[float]],
+    prev_season: dict[int, dict[str, float]],
+) -> Path:
+    """Predict and write every target GW in the horizon; return the CSV path."""
+    pids = [int(e["id"]) for e in bootstrap.get("elements", []) if e.get("id") is not None]
+    preds_by_player: dict[int, list[float]] = {}
+    matrices = []
+    for k in range(horizon):
+        target = gw + k
+        override = ({pid: rollforward_avg_last5(actuals.get(pid, []),
+                                                preds_by_player.get(pid, []))
+                     for pid in pids} if k > 0 else None)
+        frame = build_prediction_frame(
+            bootstrap=bootstrap, target_gw=target, prev_season=prev_season,
+            avg_last5_override=override, context=context)
+        pred = predict_gw(model, frame)
+        pos = np.where(frame["pos_GKP"] == 1, "GKP", np.where(
+            frame["pos_DEF"] == 1, "DEF", np.where(frame["pos_MID"] == 1, "MID", "FWD")))
+        m = pd.DataFrame({
+            "player_id": pred["player_id"], "web_name": pred["web_name"],
+            "team_code": pred["team_code"], "target_gw": target, "pos": pos,
+            "n_fixtures": pred["n_fixtures"], "home_frac": pred["home_frac"],
+            "pred_points": pred["pred_points"],
+        })
+        matrices.append(m)
+        for pid, pts in zip(pred["player_id"], pred["pred_points"]):
+            preds_by_player.setdefault(int(pid), []).append(float(pts))
+
+    matrix = pd.concat(matrices, ignore_index=True)[
+        ["player_id", "web_name", "team_code", "target_gw",
+         "pos", "n_fixtures", "home_frac", "pred_points"]]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"gw{gw}_to_gw{gw + horizon - 1}.csv"
+    matrix.to_csv(out_path, index=False)
+    for target, n in matrix.groupby("target_gw").size().items():
+        log.info("GW%s: %s rows", target, n)
+    first = matrix[matrix["target_gw"] == gw].nlargest(10, "pred_points")
+    log.info("top-10 GW%s by pred_points:", gw)
+    for _, r in first.iterrows():
+        log.info("  %s (%s): %.2f", r['web_name'], r['team_code'], float(r['pred_points']))
+    log.info("Wrote %s (%d rows, %d cols)", out_path, len(matrix), len(matrix.columns))
+    return out_path
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    log = logging.getLogger(__name__)
     try:
         parser = argparse.ArgumentParser(description="Predict per-player xP for the remaining GWs.")
         parser.add_argument("--gameweek", type=int, default=None)
@@ -414,51 +488,17 @@ def main() -> None:
                           if e.get("finished") and int(e["id"]) < gw)
         lives = {g: fpl_api.get_event_live(g) for g in finished}
         fixtures_all = fpl_api.get_fixtures()
-        team_aux = build_team_aux()
-        prev_season = prev_season_table()
+        latest = _latest_season()
+        team_aux = build_team_aux(latest)
+        prev_season = prev_season_table(latest)
         if args.season is not None:
             log.info("season label: %s", args.season)
 
-        pids = [int(e["id"]) for e in bootstrap.get("elements", []) if e.get("id") is not None]
-        actuals = actual_points_by_player(lives)
-        preds_by_player: dict[int, list[float]] = {}
-        matrices = []
-        for k in range(horizon):
-            target = gw + k
-            override = ({pid: rollforward_avg_last5(actuals.get(pid, []),
-                                                    preds_by_player.get(pid, []))
-                         for pid in pids} if k > 0 else None)
-            frame = build_prediction_frame(
-                bootstrap=bootstrap, lives=lives, fixtures_all=fixtures_all,
-                team_aux=team_aux, target_gw=target, prev_season=prev_season,
-                avg_last5_override=override)
-            pred = predict_gw(model, frame)
-            pos = np.where(frame["pos_GKP"] == 1, "GKP", np.where(
-                frame["pos_DEF"] == 1, "DEF", np.where(frame["pos_MID"] == 1, "MID", "FWD")))
-            m = pd.DataFrame({
-                "player_id": pred["player_id"], "web_name": pred["web_name"],
-                "team_code": pred["team_code"], "target_gw": target, "pos": pos,
-                "n_fixtures": pred["n_fixtures"], "home_frac": pred["home_frac"],
-                "pred_points": pred["pred_points"],
-            })
-            matrices.append(m)
-            for pid, pts in zip(pred["player_id"], pred["pred_points"]):
-                preds_by_player.setdefault(int(pid), []).append(float(pts))
-
-        matrix = pd.concat(matrices, ignore_index=True)[
-            ["player_id", "web_name", "team_code", "target_gw",
-             "pos", "n_fixtures", "home_frac", "pred_points"]]
-        out_dir = Path(args.out)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / f"gw{gw}_to_gw{gw + horizon - 1}.csv"
-        matrix.to_csv(out_path, index=False)
-        for target, n in matrix.groupby("target_gw").size().items():
-            log.info("GW%s: %s rows", target, n)
-        first = matrix[matrix["target_gw"] == gw].nlargest(10, "pred_points")
-        log.info("top-10 GW%s by pred_points:", gw)
-        for _, r in first.iterrows():
-            log.info("  %s (%s): %.2f", r['web_name'], r['team_code'], float(r['pred_points']))
-        log.info("Wrote %s (%d rows, %d cols)", out_path, len(matrix), len(matrix.columns))
+        per_gw, actuals = _lives_values(lives)
+        context = _prediction_context(bootstrap, per_gw, fixtures_all, team_aux)
+        predict_horizon(
+            bootstrap, model, gw=gw, horizon=horizon, out_dir=Path(args.out),
+            context=context, actuals=actuals, prev_season=prev_season)
     except RuntimeError as e:
         log.error("%s", e)
         raise SystemExit(1)

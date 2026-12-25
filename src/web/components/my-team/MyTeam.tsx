@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { Header } from "@/components/nav/Header";
 import { computeCombos, computeTransfers } from "@/lib/combos";
 import type { Bundle } from "@/lib/types";
@@ -10,7 +10,7 @@ import { GwSelector } from "./GwSelector";
 import { Picker } from "./Picker";
 import { Pitch } from "./Pitch";
 import { PlayerSheet } from "./PlayerSheet";
-import { type Role, initialState, leftOf, loadSaved, makeReducer, missingSlots, saveSquad, starters, toRows, xpAt } from "./state";
+import { type Role, initialState, loadSaved, makeReducer, missingSlots, saveSquad, spentOf, starters, toRows, xpAt } from "./state";
 import "./my-team.css";
 
 export function MyTeam({ data }: { data: Bundle | null }) {
@@ -25,10 +25,10 @@ export function MyTeam({ data }: { data: Bundle | null }) {
   const [sheetId, setSheetId] = useState<number | null>(null);
   const [replaceId, setReplaceId] = useState<number | null>(null);
 
-  const onDrop = (id: number, to: Role, withId?: number) => {
+  const onDrop = useCallback((id: number, to: Role, withId?: number) => {
     setDragId(null);
     dispatch({ type: "drop", id, to, withId });
-  };
+  }, [dispatch]);
 
   // Restore needs the player list to rebuild rows; until then nothing is saved, so a stored team is never overwritten.
   useEffect(() => {
@@ -46,15 +46,15 @@ export function MyTeam({ data }: { data: Bundle | null }) {
   }, [state.flash]);
 
   const rows = useMemo(() => toRows(state.squad, byId), [state.squad, byId]);
-  const squadPlayers = useMemo(() => rows.map((r) => r.p), [rows]);
   // Membership only: role changes must not rerun the combo search.
-  const squadKey = useMemo(() => squadPlayers.map((p) => p.id).sort((a, b) => a - b).join(","), [squadPlayers]);
-  const left = leftOf(squadPlayers, state.budget);
-  const gi = gws.indexOf(state.selGw);
+  const squadKey = useMemo(() => rows.map((r) => r.p.id).sort((a, b) => a - b).join(","), [rows]);
   const squad = useMemo(
     () => squadKey.split(",").flatMap((id) => (id ? (byId.get(Number(id)) ?? []) : [])),
     [squadKey, byId],
   );
+  const spent = useMemo(() => spentOf(rows.map((r) => r.p)), [rows]);
+  const left = +(state.budget - spent).toFixed(1);
+  const gi = gws.indexOf(state.selGw);
   const need = useMemo(() => missingSlots(squad), [squad]);
   const transfers = useMemo(
     () => (data && need.length === 0 ? computeTransfers(players, squad, left) : []),
@@ -73,10 +73,11 @@ export function MyTeam({ data }: { data: Bundle | null }) {
   const sheetRow = rows.find((r) => r.p.id === sheetId) ?? null;
   const replacing = rows.find((r) => r.p.id === replaceId)?.p ?? null;
 
-  const onReplace = (id: number) => {
+  const onReplace = useCallback((id: number) => {
     setReplaceId(id);
     document.getElementById("picker")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+  }, []);
+  const onDone = useCallback(() => setReplaceId(null), []);
 
   return (
     <div className="flex min-h-dvh flex-col min-[1021px]:h-dvh min-[1021px]:overflow-hidden">
@@ -87,7 +88,7 @@ export function MyTeam({ data }: { data: Bundle | null }) {
       <main className="mx-auto min-h-0 w-full max-w-[1280px] flex-1 px-8 py-3 max-[599px]:px-[18px]">
         <div className="grid h-full grid-cols-[minmax(0,1fr)_360px] gap-5 max-[1020px]:h-auto max-[1020px]:grid-cols-1">
           <div className="flex min-h-0 min-w-0 flex-col">
-            <Budget rows={rows} budget={state.budget} dispatch={dispatch} />
+            <Budget rows={rows} budget={state.budget} spent={spent} left={left} dispatch={dispatch} />
             <GwSelector gws={gws} selGw={state.selGw} total={total} hasCaptain={!!captain} dispatch={dispatch} />
             <Pitch rows={rows} gi={gi} state={state} drag={drag} dispatch={dispatch} setDragId={setDragId} onDrop={onDrop} onOpen={setSheetId} />
           </div>
@@ -104,7 +105,7 @@ export function MyTeam({ data }: { data: Bundle | null }) {
               flash={state.flash}
               dispatch={dispatch}
               replacing={replacing}
-              onDone={() => setReplaceId(null)}
+              onDone={onDone}
             />
             <Combos available={!!data} need={need} combos={combos} transfers={transfers} budget={left} flash={state.flash} dispatch={dispatch} />
           </aside>

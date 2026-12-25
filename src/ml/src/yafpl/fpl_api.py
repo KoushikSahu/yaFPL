@@ -13,6 +13,7 @@ import urllib.request
 
 BASE = "https://fantasy.premierleague.com/api"
 HEADERS = {"User-Agent": "Mozilla/5.0 (yafpl)"}
+log = logging.getLogger(__name__)
 
 
 def _get_json(path: str, *, tries: int = 3, backoff_s: float = 1.0) -> dict | list:

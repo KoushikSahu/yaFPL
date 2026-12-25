@@ -23,7 +23,13 @@ from yafpl.configs.model import (
     N_ESTIMATORS,
 )
 from yafpl.paths import MODEL_PATH, RUNS_DIR, TRAINING_CSV
-from yafpl.training_data import PREV_SEASON_COLS
+from yafpl.training_data import (
+    FORM_COLS,
+    PER90_BASES,
+    POSITIONS,
+    PREV_SEASON_COLS,
+    per90_col,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,56 +53,32 @@ FEATURE_COLS: list[str] = [
     "minutes_last5_sum",
     "avg_points_last5",
     "points_per_game_recomputed",
-    "goals_per90",
-    "assists_per90",
-    "xg_per90_recomputed",
-    "xa_per90",
-    "xgi_per90",
-    "xgc_per90",
-    "bonus_per90",
-    "bps_per90",
-    "influence_per90",
-    "creativity_per90",
-    "threat_per90",
-    "ict_index_per90",
-    "saves_per90",
-    "goals_conceded_per90",
-    "clean_sheets_per90",
+    *[per90_col(b) for b in PER90_BASES],
     *PREV_SEASON_COLS,
     "avail_flag",
-    "pos_GKP",
-    "pos_DEF",
-    "pos_MID",
-    "pos_FWD",
-    "opp_gf_pg",
-    "opp_ga_pg",
-    "opp_xgf_pg",
-    "opp_xga_pg",
-    "opp_cs_rate",
-    "opp_games",
+    *[f"pos_{p}" for p in POSITIONS.values()],
+    *[f"opp_{c}" for c in FORM_COLS],
     "home_frac",
-    "own_gf_pg",
-    "own_ga_pg",
-    "own_xgf_pg",
-    "own_xga_pg",
-    "own_cs_rate",
-    "own_games",
+    *[f"own_{c}" for c in FORM_COLS],
     "rest_days",
     "n_matches_14d",
     "is_first_match",
 ]
 
 
-def load_dataset(path: Path = OUT_PATH) -> pd.DataFrame:
-    df = pd.read_csv(path)
+def _validate_dataset(df: pd.DataFrame, source: Path | str) -> pd.DataFrame:
     missing = [c for c in FEATURE_COLS + [TARGET_COL] if c not in df.columns]
     if missing:
-        raise RuntimeError(f"{path} missing columns: {missing}")
+        raise RuntimeError(f"{source} missing columns: {missing}")
     ps = set(PREV_SEASON_COLS)  # NaN there = no PL history; XGBoost handles missing natively.
     solid = [c for c in FEATURE_COLS if c not in ps]
     if int(df[solid].isna().sum().sum()) > 0:
-        raise RuntimeError(f"{path} has NaN outside prev-season columns.")
+        raise RuntimeError(f"{source} has NaN outside prev-season columns.")
     return df
+
+
+def load_dataset(path: Path = OUT_PATH) -> pd.DataFrame:
+    return _validate_dataset(pd.read_csv(path), path)
 
 
 def _tail_start(sizes: pd.Series, end: int) -> int:
@@ -160,7 +142,7 @@ def train(
     preds = booster.predict(_dmatrix(df_test))
     rmse = float(np.sqrt(np.mean((preds - y_test) ** 2)))
     mae = float(np.mean(np.abs(preds - y_test)))
-    mean = pd.concat([df_train, df_val])[TARGET_COL].mean()
+    mean = (df_train[TARGET_COL].sum() + df_val[TARGET_COL].sum()) / (len(df_train) + len(df_val))
     baseline = float(np.sqrt(np.mean((mean - y_test) ** 2)))
     log.info("train rows: %d, val rows: %d, test rows: %d, rounds: %d, test RMSE %.4f (baseline %.4f)",
              len(df_train), len(df_val), len(df_test), rounds, rmse, baseline)
@@ -209,7 +191,10 @@ def build(
             ["season", "player_id", "gw"], keep="last")
         combined.to_csv(OUT_PATH, index=False)
         log.info("Appended %d rows to %s (%d total)", len(new_rows), OUT_PATH, len(combined))
-    return train(load_dataset(), log_dir=log_dir)
+        df = _validate_dataset(combined, OUT_PATH)
+    else:
+        df = load_dataset()
+    return train(df, log_dir=log_dir)
 
 
 def main() -> None:

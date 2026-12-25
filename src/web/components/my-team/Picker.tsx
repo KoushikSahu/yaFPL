@@ -1,7 +1,8 @@
-import { useMemo, useState, type Dispatch } from "react";
-import type { Player, Pos } from "@/lib/types";
+import { memo, useMemo, useState, type Dispatch } from "react";
+import { initials } from "@/lib/format";
+import { POSITIONS, type Player, type Pos } from "@/lib/types";
 import { FOCUS } from "./Slot";
-import { type Action, type Flash, type Row, POSITIONS, squadIssue, xpAt } from "./state";
+import { type Action, type Flash, type Row, squadIssue, xpAt } from "./state";
 
 const SHOWN = 80; // rendering all ~670 rows is slow; search or a position filter narrows the rest
 const NOTE = "rounded-xl border border-dashed border-border bg-bg p-3.5 text-[13px] text-muted";
@@ -22,9 +23,7 @@ type Props = {
   onDone: () => void;
 };
 
-const initials = (name: string) => name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
-
-export function Picker({ setDragId, players, rows, left, budget, gi, selGw, available, flash, dispatch, replacing, onDone }: Props) {
+export const Picker = memo(function Picker({ setDragId, players, rows, left, budget, gi, selGw, available, flash, dispatch, replacing, onDone }: Props) {
   const [pos, setPos] = useState<Pos | "ALL">("ALL");
   const posF = replacing ? replacing.pos : pos;
   const [query, setQuery] = useState("");
@@ -151,4 +150,4 @@ export function Picker({ setDragId, players, rows, left, budget, gi, selGw, avai
       )}
     </section>
   );
-}
+});

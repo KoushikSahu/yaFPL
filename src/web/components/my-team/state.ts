@@ -1,10 +1,8 @@
-import type { Player, Pos } from "@/lib/types";
+import { MAX_PER_CLUB, POSITIONS, type Player, type Pos } from "@/lib/types";
 
 export const STORAGE_KEY = "yafpl.myteam.v1";
 const BUDGET = 100;
 export const QUOTA: Record<Pos, number> = { GKP: 2, DEF: 5, MID: 5, FWD: 3 };
-export const POSITIONS: Pos[] = ["GKP", "DEF", "MID", "FWD"];
-export const MAX_PER_CLUB = 3;
 const NO_FIXTURE = "—";
 
 const MAX_XI = 11;
@@ -48,7 +46,6 @@ export const initialState = (selGw: number): State => ({
 export const countPos = (ps: Player[], pos: Pos) => ps.filter((p) => p.pos === pos).length;
 export const starters = (rows: Row[]) => rows.filter((r) => r.role === "S");
 export const spentOf = (ps: Player[]) => ps.reduce((sum, p) => sum + p.price, 0);
-export const leftOf = (ps: Player[], budget = BUDGET) => +(budget - spentOf(ps)).toFixed(1);
 export const xpAt = (p: Player, gi: number) => p.xp[gi] ?? 0;
 export const oppAt = (p: Player, gi: number) => p.opp[gi] ?? NO_FIXTURE;
 
@@ -147,11 +144,13 @@ function addRow(rows: Row[], p: Player, budget: number): { rows: Row[]; error: s
 // Promote the best-rated fitting bench players until the XI is full.
 function promoteBench(rows: Row[]): Row[] {
   let out = rows;
-  for (let guard = 0; guard < 20 && starters(out).length < MAX_XI; guard++) {
+  let count = starters(rows).length;
+  for (let guard = 0; guard < 20 && count < MAX_XI; guard++) {
     const cands = out.filter((r) => r.role === "B" && !starterIssue(out, r.p)).sort((a, b) => b.p.meta - a.p.meta);
     if (!cands.length) break;
     const id = cands[0].p.id;
     out = out.map((r) => (r.p.id === id ? { ...r, role: "S" } : r));
+    count++;
   }
   return out;
 }

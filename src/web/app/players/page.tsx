@@ -9,9 +9,12 @@ export const metadata: Metadata = { title: "Player Centre" };
 function toListBundle({ players, ...rest }: Bundle): ListBundle {
   return {
     ...rest,
-    players: players.map(({ id, name, team, club, pos, price, pts, form, own, meta, fit, colour, last, next, pc }): ListPlayer => ({
-      id, name, team, club, pos, price, pts, form, own, meta, fit, colour, last, next, pc,
-    })),
+    players: players.map((p): ListPlayer => {
+      const copy: Partial<typeof p> = { ...p };
+      delete copy.xp;
+      delete copy.opp;
+      return copy as ListPlayer;
+    }),
   };
 }
 

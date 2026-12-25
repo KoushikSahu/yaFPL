@@ -98,6 +98,18 @@ func loadPredIndex(dir string, cutoff time.Time) (*predIndex, error) {
 	return ix, nil
 }
 
+func (ix *predIndex) load(f *predFile) map[[2]int]Pred {
+	if !f.loaded {
+		f.loaded = true
+		rows, err := readPredFile(f.path)
+		if err != nil {
+			slog.Warn("skipping prediction file", "path", f.path, "err", err)
+		}
+		f.rows = rows
+	}
+	return f.rows
+}
+
 // freshest returns the rows of the first file, in index order, that has rows for target GW g,
 // and its path. Files that fail to parse are logged and skipped. Rows are nil if no file qualifies.
 func (ix *predIndex) freshest(g int) (map[[2]int]Pred, string) {
@@ -105,30 +117,34 @@ func (ix *predIndex) freshest(g int) (map[[2]int]Pred, string) {
 		if f.start > g {
 			continue
 		}
-		if !f.loaded {
-			f.loaded = true
-			rows, err := readPredFile(f.path)
-			if err != nil {
-				slog.Warn("skipping prediction file", "path", f.path, "err", err)
+		rows := ix.load(f)
+		for k := range rows {
+			if k[1] == g {
+				return rows, f.path
 			}
-			f.rows = rows
-		}
-		if len(rowsFor(f.rows, g)) > 0 {
-			return f.rows, f.path
 		}
 	}
 	return nil, ""
 }
 
-// writtenBy returns the files whose mtime is not after t, in index order. Parsed rows are shared.
-func (ix *predIndex) writtenBy(t time.Time) *predIndex {
-	out := &predIndex{}
+// freshestFor returns target GW g's rows keyed by player_id from the first file, in index order,
+// whose mtime is not after cutoff and that has rows for g. Files that fail to parse are skipped.
+func (ix *predIndex) freshestFor(g int, cutoff time.Time) map[int]Pred {
 	for _, f := range ix.files {
-		if !f.mtime.After(t) {
-			out.files = append(out.files, f)
+		if f.start > g || f.mtime.After(cutoff) {
+			continue
+		}
+		out := map[int]Pred{}
+		for k, p := range ix.load(f) {
+			if k[1] == g {
+				out[k[0]] = p
+			}
+		}
+		if len(out) > 0 {
+			return out
 		}
 	}
-	return out
+	return nil
 }
 
 // rowsFor returns the rows of target GW g keyed by player_id.
@@ -197,6 +213,51 @@ func (a errAcc) metrics() Metrics {
 	return Metrics{N: a.n, MAE: round2(a.abs / n), RMSE: round2(math.Sqrt(a.squared / n)), Bias: round2(a.sum / n)}
 }
 
+// scoreGW scores one GW's predictions against its actual points. ok is false when no player is
+// eligible and the GW is skipped without fetching live data.
+func scoreGW(ev Event, fixtures []Fixture, ix *predIndex, teams map[int]Team, els map[int]Element, live func(int, bool) (map[int]int, error), all *errAcc) (Week, []StatPlayer, bool, error) {
+	partial := !ev.Finished
+	// The forecast for a GW is the one written before its deadline; later CSVs are excluded.
+	deadline, err := time.Parse(time.RFC3339, ev.DeadlineTime)
+	if err != nil {
+		return Week{}, nil, false, fmt.Errorf("GW%d deadline: %w", ev.ID, err)
+	}
+	rows := ix.freshestFor(ev.ID, deadline)
+	// Only teams that finished their fixtures are scored (see finishedTeams). A postponed fixture
+	// has no points yet, so its players would otherwise count as xP minus 0 errors.
+	done := finishedTeams(fixtures, ev.ID, partial)
+	var eligible []int
+	for pid, p := range rows {
+		e, ok := els[pid]
+		if !ok || p.Fixtures == 0 || !done[e.Team] {
+			continue
+		}
+		eligible = append(eligible, pid)
+	}
+	if len(eligible) == 0 {
+		return Week{}, nil, false, nil
+	}
+	actual, err := live(ev.ID, !partial && ev.DataChecked)
+	if err != nil {
+		return Week{}, nil, false, fmt.Errorf("live GW%d: %w", ev.ID, err)
+	}
+	var acc errAcc
+	players := make([]StatPlayer, 0, len(eligible))
+	for _, pid := range eligible {
+		e, p := els[pid], rows[pid]
+		t, ok := teams[e.Team]
+		if !ok {
+			return Week{}, nil, false, fmt.Errorf("player %d: unknown team %d", pid, e.Team)
+		}
+		pts := actual[pid]
+		diff := p.Points - float64(pts)
+		acc.add(diff)
+		all.add(diff)
+		players = append(players, StatPlayer{ID: pid, Name: playerName(e), Team: t.ShortName, Pos: pos[e.ElementType], XP: round2(p.Points), Pts: pts})
+	}
+	return Week{Metrics: acc.metrics(), GW: ev.ID, Partial: partial}, players, true, nil
+}
+
 // buildStats scores xP against actual points for each finished GW and for the ongoing GW
 // (is_current, not finished) that have predictions. live returns player_id -> points for a GW.
 // final is false until the GW is finished and data-checked; its points must not be cached.
@@ -205,10 +266,7 @@ func buildStats(b Bootstrap, fixtures []Fixture, ix *predIndex, live func(gw int
 	if season == "" {
 		return Stats{}, errors.New("bootstrap has no usable events[0].deadline_time")
 	}
-	teams := make(map[int]Team, len(b.Teams))
-	for _, t := range b.Teams {
-		teams[t.ID] = t
-	}
+	teams := teamByID(b)
 	els := make(map[int]Element, len(b.Elements))
 	for _, e := range b.Elements {
 		if !e.Removed {
@@ -221,62 +279,26 @@ func buildStats(b Bootstrap, fixtures []Fixture, ix *predIndex, live func(gw int
 	st := Stats{Season: season, Weeks: []Week{}, Players: []StatPlayer{}}
 	var all errAcc
 	var last []StatPlayer
-	lastPartial := false
 	for _, ev := range evs {
-		partial := !ev.Finished
-		if partial && !ev.IsCurrent {
+		if !ev.Finished && !ev.IsCurrent {
 			continue
 		}
-		// The forecast for a GW is the one written before its deadline; later CSVs are excluded.
-		deadline, err := time.Parse(time.RFC3339, ev.DeadlineTime)
+		wk, players, ok, err := scoreGW(ev, fixtures, ix, teams, els, live, &all)
 		if err != nil {
-			return Stats{}, fmt.Errorf("GW%d deadline: %w", ev.ID, err)
+			return Stats{}, err
 		}
-		full, _ := ix.writtenBy(deadline).freshest(ev.ID)
-		rows := rowsFor(full, ev.ID)
-		// Only teams that finished their fixtures are scored (see finishedTeams). A postponed fixture
-		// has no points yet, so its players would otherwise count as xP minus 0 errors.
-		done := finishedTeams(fixtures, ev.ID, partial)
-		var eligible []int
-		for pid, p := range rows {
-			e, ok := els[pid]
-			if !ok || p.Fixtures == 0 || !done[e.Team] {
-				continue
-			}
-			eligible = append(eligible, pid)
-		}
-		if len(eligible) == 0 {
+		if !ok {
 			continue
 		}
-		actual, err := live(ev.ID, !partial && ev.DataChecked)
-		if err != nil {
-			return Stats{}, fmt.Errorf("live GW%d: %w", ev.ID, err)
-		}
-		var acc errAcc
-		players := make([]StatPlayer, 0, len(eligible))
-		for _, pid := range eligible {
-			e, p := els[pid], rows[pid]
-			t, ok := teams[e.Team]
-			if !ok {
-				return Stats{}, fmt.Errorf("player %d: unknown team %d", pid, e.Team)
-			}
-			pts := actual[pid]
-			acc.add(p.Points - float64(pts))
-			all.add(p.Points - float64(pts))
-			name := e.KnownName
-			if name == "" {
-				name = e.FirstName + " " + e.SecondName
-			}
-			players = append(players, StatPlayer{ID: pid, Name: name, Team: t.ShortName, Pos: pos[e.ElementType], XP: round2(p.Points), Pts: pts})
-		}
-		st.Weeks = append(st.Weeks, Week{Metrics: acc.metrics(), GW: ev.ID, Partial: partial})
-		last, lastPartial = players, partial
+		st.Weeks = append(st.Weeks, wk)
+		last = players
 	}
 	if len(st.Weeks) == 0 {
 		return st, nil
 	}
+	lastWeek := st.Weeks[len(st.Weeks)-1]
 	ov := all.metrics()
-	st.GW, st.Overall, st.Partial = new(st.Weeks[len(st.Weeks)-1].GW), &ov, lastPartial
+	st.GW, st.Overall, st.Partial = new(lastWeek.GW), &ov, lastWeek.Partial
 	slices.SortFunc(last, func(x, y StatPlayer) int {
 		return cmp.Or(cmp.Compare(y.XP, x.XP), cmp.Compare(x.ID, y.ID))
 	})

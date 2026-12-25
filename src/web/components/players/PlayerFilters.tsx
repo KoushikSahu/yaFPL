@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
-import type { Pos, Team } from "@/lib/types";
+import { POSITIONS, type Pos, type Team } from "@/lib/types";
 
-const POSITIONS: Pos[] = ["GKP", "DEF", "MID", "FWD"];
-const FOCUS = "focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 const GROUP = "border-t border-border pt-[18px] flex flex-col gap-3";
 const LABEL = "text-[11px] font-semibold tracking-[0.06em] uppercase text-muted";
 const SWITCH_TRACK = [

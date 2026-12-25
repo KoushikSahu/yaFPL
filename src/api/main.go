@@ -190,7 +190,9 @@ func writeBody(w http.ResponseWriter, body []byte, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
-		body, _ = json.Marshal(map[string]string{"error": err.Error()})
+		body, _ = json.Marshal(struct {
+			Error string `json:"error"`
+		}{err.Error()})
 	}
 	w.Write(body)
 }
@@ -214,10 +216,11 @@ func (s *server) playersPage(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	cutoff, err := predCutoff(boot)
+	start, err := seasonStart(boot)
 	if err != nil {
 		return nil, err
 	}
+	cutoff := start.Add(-predMtimeMargin)
 	fixtures, err := fetchFixtures(ctx)
 	if err != nil {
 		return nil, err
@@ -226,13 +229,18 @@ func (s *server) playersPage(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	bundle, err := buildPlayers(boot, fixtures, preds, gw, func(ev int) (EventLive, error) {
+	bundle, err := buildPlayersForSeason(boot, fixtures, preds, gw, seasonName(start), func(ev int) (EventLive, error) {
 		return fetchEventLive(ctx, ev)
 	})
 	if err != nil {
 		return nil, err
 	}
-	slog.Info(fmt.Sprintf("built players bundle: %d players, GW%d–GW%d", len(bundle.Players), bundle.GWs[0], bundle.GWs[len(bundle.GWs)-1]), "predictions", file)
+	slog.Info("built players bundle",
+		"players", len(bundle.Players),
+		"first_gw", bundle.GWs[0],
+		"last_gw", bundle.GWs[len(bundle.GWs)-1],
+		"predictions", file,
+	)
 	return json.Marshal(bundle)
 }
 
@@ -242,13 +250,18 @@ func (s *server) statsPage(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if season := seasonOf(boot); season != s.actualsSeason {
+	start, err := seasonStart(boot)
+	season := ""
+	if err == nil {
+		season = seasonName(start)
+	}
+	if season != s.actualsSeason {
 		s.actualsSeason, s.actuals = season, map[int]map[int]int{}
 	}
-	cutoff, err := predCutoff(boot)
 	if err != nil {
 		return nil, err
 	}
+	cutoff := start.Add(-predMtimeMargin)
 	ix, err := loadPredIndex(s.predDir, cutoff)
 	if err != nil {
 		return nil, err

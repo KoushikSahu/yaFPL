@@ -1,4 +1,8 @@
 export type Pos = "GKP" | "DEF" | "MID" | "FWD";
+
+export const POSITIONS: Pos[] = ["GKP", "DEF", "MID", "FWD"];
+export const MAX_PER_CLUB = 3;
+
 export type Team = { code: string; name: string };
 type Last = { opp: string; venue: "H" | "A"; pts: number };
 type Next = { opp: string; venue: "H" | "A"; diff: number; xp: number };

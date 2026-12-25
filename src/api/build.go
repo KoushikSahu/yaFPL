@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -196,15 +197,16 @@ func readPredFile(path string) (map[[2]int]Pred, error) {
 		return nil, err
 	}
 	defer f.Close()
-	rows, err := csv.NewReader(f).ReadAll()
+	cr := csv.NewReader(f)
+	header, err := cr.Read()
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%s: empty file", path)
+		}
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("%s: empty file", path)
-	}
-	col := map[string]int{}
-	for i, h := range rows[0] {
+	col := make(map[string]int, len(header))
+	for i, h := range header {
 		col[h] = i
 	}
 	for _, name := range []string{"player_id", "target_gw", "n_fixtures", "pred_points"} {
@@ -212,16 +214,24 @@ func readPredFile(path string) (map[[2]int]Pred, error) {
 			return nil, fmt.Errorf("%s: missing column %q", path, name)
 		}
 	}
-	preds := make(map[[2]int]Pred, len(rows)-1)
-	for i, r := range rows[1:] {
-		pid, e1 := strconv.ParseFloat(r[col["player_id"]], 64)
-		gw, e2 := strconv.ParseFloat(r[col["target_gw"]], 64)
-		nf, e3 := strconv.ParseFloat(r[col["n_fixtures"]], 64)
-		pp, e4 := strconv.ParseFloat(r[col["pred_points"]], 64)
-		if err := errors.Join(e1, e2, e3, e4); err != nil {
-			return nil, fmt.Errorf("%s row %d: %w", path, i+2, err)
+	cPID, cGW, cNF, cPP := col["player_id"], col["target_gw"], col["n_fixtures"], col["pred_points"]
+	preds := map[[2]int]Pred{}
+	for row := 2; ; row++ {
+		rec, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		preds[[2]int{int(pid), int(gw)}] = Pred{Points: pp, Fixtures: int(nf)}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		pid, e1 := strconv.Atoi(rec[cPID])
+		gw, e2 := strconv.Atoi(rec[cGW])
+		nf, e3 := strconv.Atoi(rec[cNF])
+		pp, e4 := strconv.ParseFloat(rec[cPP], 64)
+		if err := errors.Join(e1, e2, e3, e4); err != nil {
+			return nil, fmt.Errorf("%s row %d: %w", path, row, err)
+		}
+		preds[[2]int{pid, gw}] = Pred{Points: pp, Fixtures: nf}
 	}
 	return preds, nil
 }
@@ -234,14 +244,19 @@ func seasonStart(b Bootstrap) (time.Time, error) {
 	return time.Parse(time.RFC3339, b.Events[0].DeadlineTime)
 }
 
+// seasonName formats the season containing t as "2026/27".
+func seasonName(t time.Time) string {
+	y := t.Year()
+	return fmt.Sprintf("%d/%02d", y, (y+1)%100)
+}
+
 // seasonOf returns "2026/27" from the year of events[0].deadline_time, or "" if unusable.
 func seasonOf(b Bootstrap) string {
 	t, err := seasonStart(b)
 	if err != nil {
 		return ""
 	}
-	y := t.Year()
-	return fmt.Sprintf("%d/%02d", y, (y+1)%100)
+	return seasonName(t)
 }
 
 // predMtimeMargin admits prediction files written this long before the season's first deadline,
@@ -256,16 +271,22 @@ func predCutoff(b Bootstrap) (time.Time, error) {
 
 // predictionGWs lists the distinct target GWs in [gw, gw+teamGWs) present in preds.
 func predictionGWs(preds map[[2]int]Pred, gw int) ([]int, error) {
-	set := map[int]bool{}
+	var has [teamGWs]bool
 	for k := range preds {
 		if g := k[1]; g >= gw && g < gw+teamGWs {
-			set[g] = true
+			has[g-gw] = true
 		}
 	}
-	if !set[gw] {
+	if !has[0] {
 		return nil, fmt.Errorf("predictions CSV has no rows for GW%d; rerun task ml:predict", gw)
 	}
-	return slices.Sorted(maps.Keys(set)), nil
+	gws := make([]int, 0, teamGWs)
+	for i, ok := range has {
+		if ok {
+			gws = append(gws, gw+i)
+		}
+	}
+	return gws, nil
 }
 
 func parseNum(s string) float64 {
@@ -288,27 +309,29 @@ func difficulty(f Fixture, team int) int {
 	return f.TeamADifficulty
 }
 
-// buildPlayers assembles the My Team / Player Centre payload for the GW window starting at gw.
-func buildPlayers(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int, live func(int) (EventLive, error)) (PlayersPage, error) {
-	season := seasonOf(b)
-	if season == "" {
-		return PlayersPage{}, errors.New("bootstrap has no usable events[0].deadline_time")
-	}
-	gws, err := predictionGWs(preds, gw)
-	if err != nil {
-		return PlayersPage{}, err
-	}
+func teamByID(b Bootstrap) map[int]Team {
 	teams := make(map[int]Team, len(b.Teams))
 	for _, t := range b.Teams {
 		teams[t.ID] = t
 	}
+	return teams
+}
 
-	// Split fixtures into played (incl. provisional full time) and upcoming.
+func playerName(e Element) string {
+	if e.KnownName != "" {
+		return e.KnownName
+	}
+	return e.FirstName + " " + e.SecondName
+}
+
+// indexFixtures splits fixtures into played and upcoming by team and records each team's
+// opponents per event. Fixtures are ordered by kickoff time first.
+func indexFixtures(fixtures []Fixture, teams map[int]Team, gw int) (played, upcoming map[int][]Fixture, oppAt map[[2]int][]string) {
 	fx := slices.Clone(fixtures)
 	slices.SortStableFunc(fx, func(x, y Fixture) int { return strings.Compare(x.KickoffTime, y.KickoffTime) })
-	played := map[int][]Fixture{}
-	upcoming := map[int][]Fixture{}
-	oppAt := map[[2]int][]string{} // (team, event) -> opponent short names in kickoff order
+	played = map[int][]Fixture{}
+	upcoming = map[int][]Fixture{}
+	oppAt = map[[2]int][]string{}
 	for _, f := range fx {
 		if f.Event != nil {
 			oppAt[[2]int{f.TeamH, *f.Event}] = append(oppAt[[2]int{f.TeamH, *f.Event}], teams[f.TeamA].ShortName)
@@ -323,14 +346,24 @@ func buildPlayers(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int
 			upcoming[f.TeamA] = append(upcoming[f.TeamA], f)
 		}
 	}
+	return played, upcoming, oppAt
+}
 
-	// Last 3 played per team; one live fetch per distinct event.
-	lastFx := make(map[int][]Fixture, len(b.Teams))
-	evSet := map[int]bool{}
+// lastFixtures keeps each team's last 3 played fixtures.
+func lastFixtures(b Bootstrap, played map[int][]Fixture) map[int][]Fixture {
+	last := make(map[int][]Fixture, len(b.Teams))
 	for _, t := range b.Teams {
 		pl := played[t.ID]
-		pl = pl[max(0, len(pl)-3):]
-		lastFx[t.ID] = pl
+		last[t.ID] = pl[max(0, len(pl)-3):]
+	}
+	return last
+}
+
+// collectPoints fetches live data once per distinct event in lastFx and sums each player's
+// points per fixture.
+func collectPoints(lastFx map[int][]Fixture, live func(int) (EventLive, error)) (map[[2]int]int, error) {
+	evSet := map[int]bool{}
+	for _, pl := range lastFx {
 		for _, f := range pl {
 			evSet[*f.Event] = true
 		}
@@ -339,7 +372,7 @@ func buildPlayers(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int
 	for _, ev := range slices.Sorted(maps.Keys(evSet)) {
 		lv, err := live(ev)
 		if err != nil {
-			return PlayersPage{}, fmt.Errorf("live GW%d: %w", ev, err)
+			return nil, fmt.Errorf("live GW%d: %w", ev, err)
 		}
 		for _, el := range lv.Elements {
 			for _, ex := range el.Explain {
@@ -349,33 +382,120 @@ func buildPlayers(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int
 			}
 		}
 	}
+	return pts, nil
+}
 
-	// Next metaGWs upcoming per team, by (event, kickoff).
-	nextFx := make(map[int][]Fixture, len(b.Teams))
+// nextFixtures keeps each team's next metaGWs upcoming fixtures, by (event, kickoff).
+func nextFixtures(b Bootstrap, upcoming map[int][]Fixture) map[int][]Fixture {
+	next := make(map[int][]Fixture, len(b.Teams))
 	for _, t := range b.Teams {
 		nx := upcoming[t.ID]
-		slices.SortStableFunc(nx, func(x, y Fixture) int { return cmp.Compare(*x.Event, *y.Event) })
-		nextFx[t.ID] = nx[:min(len(nx), metaGWs)]
+		slices.SortStableFunc(nx, func(x, y Fixture) int {
+			return cmp.Or(cmp.Compare(*x.Event, *y.Event), strings.Compare(x.KickoffTime, y.KickoffTime))
+		})
+		next[t.ID] = nx[:min(len(nx), metaGWs)]
 	}
+	return next
+}
 
-	xpOf := func(pid, g int) float64 {
-		p, ok := preds[[2]int{pid, g}]
-		if !ok || p.Fixtures == 0 {
-			return 0
-		}
-		return round2(p.Points)
+func xpFor(preds map[[2]int]Pred, pid, g int) float64 {
+	p, ok := preds[[2]int{pid, g}]
+	if !ok || p.Fixtures == 0 {
+		return 0
 	}
-	oppOf := func(team int) []string {
-		out := make([]string, len(gws))
-		for i, g := range gws {
-			out[i] = noFixture
-			if s := oppAt[[2]int{team, g}]; len(s) > 0 {
-				out[i] = strings.Join(s, ", ")
-			}
-		}
-		return out
-	}
+	return round2(p.Points)
+}
 
+func oppFor(team int, gws []int, oppAt map[[2]int][]string) []string {
+	out := make([]string, len(gws))
+	for i, g := range gws {
+		out[i] = noFixture
+		if s := oppAt[[2]int{team, g}]; len(s) > 0 {
+			out[i] = strings.Join(s, ", ")
+		}
+	}
+	return out
+}
+
+// playerIndex holds the derived fixture and prediction data shared by every player row.
+type playerIndex struct {
+	gws            []int
+	preds          map[[2]int]Pred
+	teams          map[int]Team
+	oppAt          map[[2]int][]string
+	lastFx, nextFx map[int][]Fixture
+	pts            map[[2]int]int
+}
+
+func playerRow(ix playerIndex, e Element, t Team) Player {
+	colour := fallbackColour
+	if c, ok := teamColours[t.ShortName]; ok {
+		colour = c
+	}
+	xp := make([]float64, len(ix.gws))
+	for i, g := range ix.gws {
+		xp[i] = xpFor(ix.preds, e.ID, g)
+	}
+	last := make([]LastGame, 0, len(ix.lastFx[e.Team]))
+	for _, f := range ix.lastFx[e.Team] {
+		opp, venue := matchup(f, e.Team, ix.teams)
+		last = append(last, LastGame{Opp: opp, Venue: venue, Pts: ix.pts[[2]int{e.ID, f.ID}]})
+	}
+	next := make([]NextGame, 0, len(ix.nextFx[e.Team]))
+	for _, f := range ix.nextFx[e.Team] {
+		opp, venue := matchup(f, e.Team, ix.teams)
+		n := max(len(ix.oppAt[[2]int{e.Team, *f.Event}]), 1) // double GW: split the GW's xP across its fixtures
+		x := 0.0
+		if i, ok := slices.BinarySearch(ix.gws, *f.Event); ok {
+			x = xp[i]
+		} else {
+			x = xpFor(ix.preds, e.ID, *f.Event)
+		}
+		next = append(next, NextGame{Opp: opp, Venue: venue, Diff: difficulty(f, e.Team), XP: round2(x / float64(n))})
+	}
+	return Player{
+		ID:     e.ID,
+		Name:   playerName(e),
+		Team:   t.Name,
+		Club:   t.ShortName,
+		Pos:    pos[e.ElementType],
+		Price:  float64(e.NowCost) / 10,
+		Pts:    e.TotalPoints,
+		Form:   parseNum(e.Form),
+		Own:    parseNum(e.SelectedByPercent),
+		Meta:   metaRating(xp),
+		Fit:    e.Status == "a",
+		Colour: colour,
+		Last:   last,
+		Next:   next,
+		PC:     priceChange(e),
+		XP:     xp,
+		Opp:    oppFor(e.Team, ix.gws, ix.oppAt),
+	}
+}
+
+// buildPlayers assembles the My Team / Player Centre payload for the GW window starting at gw.
+func buildPlayers(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int, live func(int) (EventLive, error)) (PlayersPage, error) {
+	season := seasonOf(b)
+	if season == "" {
+		return PlayersPage{}, errors.New("bootstrap has no usable events[0].deadline_time")
+	}
+	return buildPlayersForSeason(b, fixtures, preds, gw, season, live)
+}
+
+func buildPlayersForSeason(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int, season string, live func(int) (EventLive, error)) (PlayersPage, error) {
+	gws, err := predictionGWs(preds, gw)
+	if err != nil {
+		return PlayersPage{}, err
+	}
+	teams := teamByID(b)
+	played, upcoming, oppAt := indexFixtures(fixtures, teams, gw)
+	lastFx := lastFixtures(b, played)
+	pts, err := collectPoints(lastFx, live)
+	if err != nil {
+		return PlayersPage{}, err
+	}
+	ix := playerIndex{gws: gws, preds: preds, teams: teams, oppAt: oppAt, lastFx: lastFx, nextFx: nextFixtures(b, upcoming), pts: pts}
 	players := make([]Player, 0, len(b.Elements))
 	for _, e := range b.Elements {
 		if e.Removed {
@@ -385,48 +505,7 @@ func buildPlayers(b Bootstrap, fixtures []Fixture, preds map[[2]int]Pred, gw int
 		if !ok {
 			return PlayersPage{}, fmt.Errorf("player %d: unknown team %d", e.ID, e.Team)
 		}
-		xp := make([]float64, len(gws))
-		for i, g := range gws {
-			xp[i] = xpOf(e.ID, g)
-		}
-		name := e.KnownName
-		if name == "" {
-			name = e.FirstName + " " + e.SecondName
-		}
-		colour := fallbackColour
-		if c, ok := teamColours[t.ShortName]; ok {
-			colour = c
-		}
-		last := make([]LastGame, 0, len(lastFx[e.Team]))
-		for _, f := range lastFx[e.Team] {
-			opp, venue := matchup(f, e.Team, teams)
-			last = append(last, LastGame{Opp: opp, Venue: venue, Pts: pts[[2]int{e.ID, f.ID}]})
-		}
-		next := make([]NextGame, 0, len(nextFx[e.Team]))
-		for _, f := range nextFx[e.Team] {
-			opp, venue := matchup(f, e.Team, teams)
-			n := max(len(oppAt[[2]int{e.Team, *f.Event}]), 1) // double GW: split the GW's xP across its fixtures
-			next = append(next, NextGame{Opp: opp, Venue: venue, Diff: difficulty(f, e.Team), XP: round2(xpOf(e.ID, *f.Event) / float64(n))})
-		}
-		players = append(players, Player{
-			ID:     e.ID,
-			Name:   name,
-			Team:   t.Name,
-			Club:   t.ShortName,
-			Pos:    pos[e.ElementType],
-			Price:  float64(e.NowCost) / 10,
-			Pts:    e.TotalPoints,
-			Form:   parseNum(e.Form),
-			Own:    parseNum(e.SelectedByPercent),
-			Meta:   metaRating(xp),
-			Fit:    e.Status == "a",
-			Colour: colour,
-			Last:   last,
-			Next:   next,
-			PC:     priceChange(e),
-			XP:     xp,
-			Opp:    oppOf(e.Team),
-		})
+		players = append(players, playerRow(ix, e, t))
 	}
 
 	refs := make([]TeamRef, 0, len(b.Teams))

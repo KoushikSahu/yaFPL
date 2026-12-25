@@ -24,6 +24,7 @@ OUT_PATH = TRAINING_CSV
 SEASONS = ("2024-2025", "2025-2026", "2026-2027")
 PREM_MARKER = "-prem-"
 FIRST_MATCH_REST_DAYS = 99.0
+DAY_NS = 86_400 * 10**9
 
 # Snapshot column -> canonical per-90 base name (cumulative through GW x).
 CUMULATIVE_STATS = {
@@ -70,7 +71,7 @@ PREV_SEASON_COLS = ("ps_minutes", "ps_points_per_game", *PREV_SEASON_PER90.value
 PREV_SEASON_MISSING = {c: float("nan") for c in PREV_SEASON_COLS}
 
 
-def _num(v) -> float:
+def num(v) -> float:
     """float(v), mapping NaN/None/NaT to 0.0 (NaN is truthy, so `or 0.0` is unsafe)."""
     return float(v) if pd.notna(v) else 0.0
 
@@ -79,18 +80,39 @@ def per90_col(base: str) -> str:
     return "xg_per90_recomputed" if base == "xg" else f"{base}_per90"
 
 
+def kickoff_to_ns(v) -> int | None:
+    """A kickoff timestamp -> int64 nanoseconds, None if missing/unparseable."""
+    try:
+        t = pd.Timestamp(v)
+    except (ValueError, TypeError):
+        return None
+    if pd.isna(t):
+        return None
+    try:
+        return int(t.as_unit("ns").value)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def rest_days_from_timeline(arr: np.ndarray, target_ko_ns: int | None) -> tuple[float, int, int]:
+    """Rest features for a fixture at ``target_ko_ns`` given past kickoffs ``arr``.
+
+    ``arr``: sorted int64-ns kickoffs of all competitions played so far.
+    Returns (rest_days, n_matches_14d, is_first_match); unknown kickoff ->
+    season-start defaults.
+    """
+    if target_ko_ns is None:
+        return FIRST_MATCH_REST_DAYS, 0, 1
+    i = int(np.searchsorted(arr, target_ko_ns, side="left"))
+    if i > 0:
+        rest_days = float((target_ko_ns - int(arr[i - 1])) / DAY_NS)
+        n14 = int(i - int(np.searchsorted(arr, target_ko_ns - 14 * DAY_NS, side="left")))
+        return rest_days, n14, 0
+    return FIRST_MATCH_REST_DAYS, 0, 1
+
+
 def gw_dir(season: str, gw: int) -> Path:
     return SUBMODULE / season / "By Gameweek" / f"GW{gw}"
-
-
-def discover_gws(season: str) -> list[int]:
-    base = SUBMODULE / season / "By Gameweek"
-    gws = []
-    for child in base.iterdir():
-        m = re.fullmatch(r"GW(\d+)", child.name)
-        if m and child.is_dir():
-            gws.append(int(m.group(1)))
-    return sorted(gws)
 
 
 def prem_rows(matches: pd.DataFrame) -> pd.DataFrame:
@@ -103,11 +125,15 @@ def team_key_map(teams: pd.DataFrame) -> dict[int, int]:
     return dict(zip(codes, codes))
 
 
+def finished_rows(matches: pd.DataFrame) -> pd.DataFrame:
+    """Raw match rows with a final score (prem and cup alike)."""
+    return matches[matches["finished"].fillna(False).astype(bool)].copy()
+
+
 def finished_prem_rows(matches: pd.DataFrame) -> pd.DataFrame:
     """Prem rows with a final score. Partially finished GWs contribute only
     their finished matches; unfinished rows (NaN scores) are excluded."""
-    pr = prem_rows(matches)
-    return pr[pr["finished"].fillna(False).astype(bool)].copy()
+    return prem_rows(finished_rows(matches))
 
 
 def fully_finished(matches: pd.DataFrame) -> bool:
@@ -219,10 +245,14 @@ def load_season(season: str) -> dict:
     playerstats: dict[int, pd.DataFrame] = {}
     matches: dict[int, pd.DataFrame] = {}
     teams: dict[int, pd.DataFrame] = {}
+    finished_matches: dict[int, pd.DataFrame] = {}
+    finished_prem: dict[int, pd.DataFrame] = {}
     finished_gws: list[int] = []
     for gw in sorted(all_m):
         m = all_m[gw]
-        if len(finished_prem_rows(m)) == 0:
+        fin = finished_rows(m)
+        fm = prem_rows(fin)
+        if len(fm) == 0:
             print(f"NOTE: skipping {season} GW{gw} (no finished prem matches).")
             continue
         ps = all_ps[gw]
@@ -235,6 +265,8 @@ def load_season(season: str) -> dict:
         playerstats[gw] = ps
         matches[gw] = m
         teams[gw] = all_t[gw]
+        finished_matches[gw] = fin
+        finished_prem[gw] = fm
         finished_gws.append(gw)
     if not finished_gws:
         raise RuntimeError(f"No finished GWs found for season {season}.")
@@ -243,8 +275,9 @@ def load_season(season: str) -> dict:
     # values; pulse_id/id do not cover). Re-check coverage every GW.
     key_map = team_key_map(teams[finished_gws[0]])
     for gw in finished_gws:
-        vals = set(finished_prem_rows(matches[gw])["home_team"].dropna().astype(int)) | set(
-            finished_prem_rows(matches[gw])["away_team"].dropna().astype(int)
+        fp = finished_prem[gw]
+        vals = set(fp["home_team"].dropna().astype(int)) | set(
+            fp["away_team"].dropna().astype(int)
         )
         if not vals <= set(key_map):
             raise RuntimeError(
@@ -263,6 +296,8 @@ def load_season(season: str) -> dict:
         "playerstats": playerstats,
         "matches": matches,
         "teams": teams,
+        "finished_matches": finished_matches,
+        "finished_prem": finished_prem,
         "key_map": key_map,
         "team_history": team_history,
         "players": players,
@@ -279,20 +314,24 @@ def map_teams(df: pd.DataFrame, key_map: dict[int, int], cols=("home_team", "awa
 def player_history_features(base: pd.DataFrame) -> pd.DataFrame:
     """Strictly-GW<x features are derived by shifting, so each row only ever
     sees cumulative snapshots from earlier GWs."""
-    base = base.sort_values(["id", "gw"]).copy()
-    grp = base.groupby("id", sort=False)
-
-    gw_minutes = grp["minutes"].diff()
+    base = base.sort_values(["id", "gw"])
+    src_stats = [c for c in CUMULATIVE_STATS if c not in ("minutes", "starts")]
+    gw_minutes = base.groupby("id", sort=False)["minutes"].diff()
     # First observed snapshot is the season start: all cumulative minutes were
     # earned in that GW (exact, keeps prev_minutes_total == minutes @ x-1).
     gw_minutes = gw_minutes.fillna(base["minutes"])
     base["gw_minutes"] = gw_minutes
     base["_app"] = (base["gw_minutes"] > 0).astype(int)
+    grp = base.groupby("id", sort=False)
     # Count of prior GWs with minutes > 0 (per-player cumsum minus current).
     base["prev_apps"] = grp["_app"].cumsum() - base["_app"]
-    base["prev_minutes_total"] = grp["minutes"].shift(1).fillna(0)
-    base["prev_total_points"] = grp["total_points"].shift(1).fillna(0)
-    base["prev_total_starts"] = grp["starts"].shift(1).fillna(0)
+    prev = grp[[
+        "minutes", "starts", "total_points", "event_points",
+        "status", "chance_of_playing_next_round", "gw_minutes", *src_stats,
+    ]].shift(1)
+    base["prev_minutes_total"] = prev["minutes"].fillna(0)
+    base["prev_total_points"] = prev["total_points"].fillna(0)
+    base["prev_total_starts"] = prev["starts"].fillna(0)
 
     base["prev_starts_rate"] = np.where(
         base["prev_apps"] > 0, base["prev_total_starts"] / base["prev_apps"], 0.0
@@ -300,21 +339,17 @@ def player_history_features(base: pd.DataFrame) -> pd.DataFrame:
     base["points_per_game_recomputed"] = np.where(
         base["prev_apps"] > 0, base["prev_total_points"] / base["prev_apps"], 0.0
     )
-    base["avg_minutes_last5"] = grp["gw_minutes"].transform(
-        lambda s: s.shift(1).rolling(5, min_periods=1).mean()
-    )
-    base["minutes_last5_sum"] = grp["gw_minutes"].transform(
-        lambda s: s.shift(1).rolling(5, min_periods=1).sum()
-    )
-    base["avg_points_last5"] = grp["event_points"].transform(
-        lambda s: s.shift(1).rolling(5, min_periods=1).mean()
-    )
+    rolled = prev[["gw_minutes", "event_points"]].groupby(
+        base["id"], sort=False).rolling(5, min_periods=1)
+    means = rolled.mean().droplevel(0).reindex(base.index)
+    sums = rolled.sum().droplevel(0).reindex(base.index)
+    base["avg_minutes_last5"] = means["gw_minutes"]
+    base["minutes_last5_sum"] = sums["gw_minutes"]
+    base["avg_points_last5"] = means["event_points"]
 
-    for src, b in CUMULATIVE_STATS.items():
-        if b in ("minutes", "starts"):
-            continue
-        prev_total = grp[src].shift(1).fillna(0)
-        base[per90_col(b)] = np.where(
+    for src in src_stats:
+        prev_total = prev[src].fillna(0)
+        base[per90_col(CUMULATIVE_STATS[src])] = np.where(
             base["prev_minutes_total"] > 0,
             prev_total * 90.0 / base["prev_minutes_total"],
             0.0,
@@ -323,11 +358,11 @@ def player_history_features(base: pd.DataFrame) -> pd.DataFrame:
     # Carry pre-deadline availability from the x-1 snapshot only. A first
     # snapshot has no earlier status (its own is post-GW: leaky), so it is
     # treated as available.
-    prev_status = grp["status"].shift(1)
+    prev_status = prev["status"]
     base["avail_flag"] = np.where(
         prev_status.isna() | (prev_status == "a"),
         100.0,
-        grp["chance_of_playing_next_round"].shift(1).fillna(0.0),
+        prev["chance_of_playing_next_round"].fillna(0.0),
     )
     return base
 
@@ -341,7 +376,9 @@ def season_history(data: dict) -> pd.DataFrame:
 
 def season_end_features(hist: pd.DataFrame, players: pd.DataFrame) -> dict[int, dict[str, float]]:
     """player_code -> PREV_SEASON_COLS from the season's last snapshot."""
-    last = hist.sort_values("gw").groupby("id").tail(1).set_index("id")
+    if hist.empty:
+        return {}
+    last = hist.loc[hist.groupby("id")["gw"].idxmax()].set_index("id")
     mins = last["minutes"]
     apps = last["prev_apps"] + last["_app"]
     tab = pd.DataFrame({
@@ -363,9 +400,12 @@ FORM_WINDOW = 8
 FORM_COLS = ("gf_pg", "ga_pg", "xgf_pg", "xga_pg", "cs_rate", "games")
 
 
-def team_match_log(matches: dict[int, pd.DataFrame]) -> pd.DataFrame:
+def team_match_log(matches: dict[int, pd.DataFrame],
+                   finished: dict[int, pd.DataFrame] | None = None) -> pd.DataFrame:
     """One row per team per finished PL match: kickoff, goals and xG for/against."""
-    pr = pd.concat([finished_prem_rows(m) for m in matches.values()])
+    if finished is None:
+        finished = {gw: finished_prem_rows(m) for gw, m in matches.items()}
+    pr = pd.concat(list(finished.values()))
     pr = pr.dropna(subset=["home_team", "away_team"]).drop_duplicates("match_id")
     ko = pd.to_datetime(pr["kickoff_time"], utc=True, errors="coerce")
     log = pd.concat([pd.DataFrame({
@@ -387,25 +427,81 @@ def rolling_form(log: pd.DataFrame, before) -> pd.DataFrame:
 
 def rest_entries(data: dict) -> pd.DataFrame:
     """Finished-match (team, kickoff) timeline entries per snapshot GW, deduped."""
-    recs = []
+    finished = data.get("finished_matches")
+    frames = []
     for gw in data["finished_gws"]:
-        m = data["matches"][gw].copy()
-        m = m[m["finished"].fillna(False).astype(bool)]
-        m["kickoff_time"] = pd.to_datetime(m["kickoff_time"], utc=True, errors="coerce")
-        m = m.dropna(subset=["kickoff_time"])
-        for _, r in m.iterrows():
-            for side in ("home_team", "away_team"):
-                if pd.isna(r[side]):
-                    continue  # cup opponent outside teams.csv
-                code = data["key_map"].get(int(r[side]))
-                if code is None:
-                    continue
-                recs.append({
-                    "snap_gw": gw, "team": code,
-                    "kickoff": r["kickoff_time"], "match_id": r["match_id"],
-                })
-    tl = pd.DataFrame(recs).drop_duplicates(subset=["match_id", "team"])
+        m = finished[gw] if finished is not None else finished_rows(data["matches"][gw])
+        ko = pd.to_datetime(m["kickoff_time"], utc=True, errors="coerce")
+        m = m[ko.notna()]
+        ko = ko[ko.notna()]
+        for side in ("home_team", "away_team"):
+            vals = m[side].dropna()
+            codes = vals.astype(int).map(data["key_map"]).dropna()
+            if len(codes):
+                frames.append(pd.DataFrame({
+                    "snap_gw": gw, "team": codes.astype(int),
+                    "kickoff": ko.loc[codes.index], "match_id": m.loc[codes.index, "match_id"],
+                }))
+    cols = ["snap_gw", "team", "kickoff", "match_id"]
+    tl = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols)
+    tl = tl.drop_duplicates(subset=["match_id", "team"])
     return tl.sort_values(["team", "kickoff"]).reset_index(drop=True)
+
+
+def _prem_fixtures_by_team(
+    prx: pd.DataFrame,
+) -> tuple[dict[int, list[dict]], pd.Timestamp]:
+    """GW-x prem fixtures -> {team: [{opp, home, ko}]}, min kickoff."""
+    fixtures: dict[int, list[dict]] = {}
+    for h, a, ko in zip(prx["home_team_code"], prx["away_team_code"], prx["kickoff_time"]):
+        h, a = int(h), int(a)
+        fixtures.setdefault(h, []).append({"opp": a, "home": 1, "ko": ko})
+        fixtures.setdefault(a, []).append({"opp": h, "home": 0, "ko": ko})
+    return fixtures, prx["kickoff_time"].min()
+
+
+def _row_history_features(h) -> dict[str, float]:
+    return {
+        "prev_minutes_total": num(h["prev_minutes_total"]),
+        "prev_apps": int(h["prev_apps"]),
+        "prev_starts_rate": num(h["prev_starts_rate"]),
+        "avg_minutes_last5": num(h["avg_minutes_last5"]),
+        "minutes_last5_sum": num(h["minutes_last5_sum"]),
+        "avg_points_last5": num(h["avg_points_last5"]),
+        "points_per_game_recomputed": num(h["points_per_game_recomputed"]),
+        **{per90_col(b): num(h[per90_col(b)]) for b in PER90_BASES},
+        "avail_flag": num(h["avail_flag"]),
+    }
+
+
+def _form_row(form: pd.DataFrame, promoted: pd.Series, code: int) -> pd.Series:
+    return form.loc[code] if code in form.index else promoted
+
+
+def _team_gw_features(
+    team: int, fix: list[dict], round_ref, form: pd.DataFrame, league_avg: pd.Series,
+    promoted: pd.Series, kos_arr: np.ndarray,
+) -> tuple[dict[str, int], dict[str, float]]:
+    """Per-team GW features: (n_fixtures/is_dgw, form/home/rest features)."""
+    own = _form_row(form, promoted, team)
+    n_fix = len(fix)
+    if n_fix:
+        opp_rows = [_form_row(form, promoted, f["opp"]) for f in fix]
+        opp_feat = {f"opp_{c}": float(np.mean([r[c] for r in opp_rows])) for c in FORM_COLS}
+        home_frac = float(np.mean([f["home"] for f in fix]))
+        kos = [f["ko"] for f in fix if pd.notna(f["ko"])]
+        x_ko = min(kos) if kos else round_ref
+    else:
+        opp_feat = {f"opp_{c}": float(league_avg[c]) for c in FORM_COLS}
+        home_frac = 0.0
+        x_ko = round_ref
+    rest = rest_days_from_timeline(kos_arr, kickoff_to_ns(x_ko))
+    return (
+        {"n_fixtures": n_fix, "is_dgw": int(n_fix == 2)},
+        {**opp_feat, "home_frac": home_frac,
+         **{f"own_{c}": float(own[c]) for c in FORM_COLS},
+         "rest_days": rest[0], "n_matches_14d": rest[1], "is_first_match": rest[2]},
+    )
 
 
 def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame,
@@ -418,98 +514,58 @@ def build_gw_rows(data: dict, x: int, hist: pd.DataFrame, timeline: pd.DataFrame
     players_pos, end_team, player_code = players["position"], players["team_code"], players["player_code"]
 
     # --- fixtures of GW x (finished prem matches only; unfinished rows excluded) ---
-    prx = finished_prem_rows(data["matches"][x]).copy()
+    fp = data.get("finished_prem")
+    prx = fp[x] if fp is not None else finished_prem_rows(data["matches"][x])
     prx = prx.dropna(subset=["home_team", "away_team"])
     prx = map_teams(prx, data["key_map"])
     prx["kickoff_time"] = pd.to_datetime(prx["kickoff_time"], utc=True, errors="coerce")
-    fixtures: dict[int, list[dict]] = {}
-    for _, r in prx.iterrows():
-        h, a = int(r["home_team_code"]), int(r["away_team_code"])
-        ko = r["kickoff_time"]
-        fixtures.setdefault(h, []).append({"opp": a, "home": 1, "ko": ko})
-        fixtures.setdefault(a, []).append({"opp": h, "home": 0, "ko": ko})
-
-    round_ref = prx["kickoff_time"].min()
+    fixtures, round_ref = _prem_fixtures_by_team(prx)
 
     # --- team form from matches kicked off before GW x ---
     form = rolling_form(form_log, round_ref)
     league_avg = form[form.index.isin(data["key_map"])].mean()  # this season's teams only
     promoted = league_avg.copy()  # no PL rows yet: league mean, 0 games
     promoted["games"] = 0.0
-    team_cache: dict[int, tuple[dict, dict]] = {}
-
-    def form_row(code: int) -> pd.Series:
-        return form.loc[code] if code in form.index else promoted
-
-    def team_feats(team: int, fix: list[dict]) -> tuple[dict, dict]:
-        """(own_*, opp_*) form features; opp_* = mean over fixtures, league mean on a blank."""
-        if team not in team_cache:
-            opp = pd.concat([form_row(f["opp"]) for f in fix], axis=1).mean(axis=1) if fix else league_avg
-            team_cache[team] = ({f"own_{c}": float(form_row(team)[c]) for c in FORM_COLS},
-                                {f"opp_{c}": float(opp[c]) for c in FORM_COLS})
-        return team_cache[team]
 
     # --- rest timeline from snapshots <= x-1 ---
     tl = timeline[timeline["snap_gw"] <= x - 1]
-    team_kos: dict[int, list[int]] = {}
+    team_arrs: dict[int, np.ndarray] = {}
     for t, g in tl.groupby("team"):
         # int64 NANOSECONDS (source is datetime64[us, UTC]; astype(int64) would be micros).
         ns = pd.to_datetime(g["kickoff"], utc=True).dt.tz_convert("UTC").dt.tz_localize(None).astype("datetime64[ns]").astype("int64")
-        team_kos[int(t)] = sorted(ns.tolist())
+        team_arrs[int(t)] = np.asarray(sorted(ns.tolist()), dtype=np.int64)
+    no_kos = np.array([], dtype=np.int64)
+    team_cache: dict[int, tuple[dict, dict]] = {}
+
+    def team_feats(team: int) -> tuple[dict, dict]:
+        if team not in team_cache:
+            team_cache[team] = _team_gw_features(
+                team, fixtures.get(team, []), round_ref, form, league_avg, promoted,
+                team_arrs.get(team, no_kos),
+            )
+        return team_cache[team]
 
     # --- assemble rows: every player in the GW-x snapshot ---
     hx = hist[(hist["season"] == season) & (hist["gw"] == x)].set_index("id")
+    hx_rows = hx.to_dict("index")
     out_rows = []
-    for _, r in snap.iterrows():
-        pid = int(r["id"])
+    for pid_v, web_name, event_points in zip(
+            snap["id"], snap["web_name"], snap["event_points"]):
+        pid = int(pid_v)
         team = int(thx.get(pid, end_team.get(pid, 0)))
-        h = hx.loc[pid]
-        fix = fixtures.get(team, [])
-        n_fix = len(fix)
-        own_feat, opp_feat = team_feats(team, fix)
-        if n_fix:
-            home_frac = float(np.mean([f["home"] for f in fix]))
-            kos = [f["ko"] for f in fix if pd.notna(f["ko"])]
-            x_ko = min(kos) if kos else round_ref
-        else:  # blank GW
-            home_frac = 0.0
-            x_ko = round_ref
-        arr = np.array(team_kos.get(team, []), dtype=np.int64)
-        x_ko_ns = int(pd.Timestamp(x_ko).as_unit("ns").value) if pd.notna(x_ko) else int(pd.Timestamp(round_ref).as_unit("ns").value)
-        i = int(np.searchsorted(arr, x_ko_ns, side="left"))
-        if i > 0:
-            rest_days = float((x_ko_ns - int(arr[i - 1])) / 86_400_000_000_000)
-            n14 = int(i - int(np.searchsorted(arr, x_ko_ns - 14 * 86_400_000_000_000, side="left")))
-            first = 0
-        else:
-            rest_days, n14, first = FIRST_MATCH_REST_DAYS, 0, 1
-
-        hist_feat = {
-            "prev_minutes_total": _num(h["prev_minutes_total"]),
-            "prev_apps": int(h["prev_apps"]),
-            "prev_starts_rate": _num(h["prev_starts_rate"]),
-            "avg_minutes_last5": _num(h["avg_minutes_last5"]),
-            "minutes_last5_sum": _num(h["minutes_last5_sum"]),
-            "avg_points_last5": _num(h["avg_points_last5"]),
-            "points_per_game_recomputed": _num(h["points_per_game_recomputed"]),
-            **{per90_col(b): _num(h[per90_col(b)]) for b in PER90_BASES},
-            "avail_flag": _num(h["avail_flag"]),
-        }
+        hist_feat = _row_history_features(hx_rows[pid])
+        pre_feat, shape_feat = team_feats(team)
         code = player_code.get(pid)
         prev_feat = prev_season.get(int(code), PREV_SEASON_MISSING) if pd.notna(code) else PREV_SEASON_MISSING
         pos = POSITIONS.get(str(players_pos.get(pid, "")), None)
-        row = {
-            "season": season, "player_id": pid, "web_name": r["web_name"],
+        out_rows.append({
+            "season": season, "player_id": pid, "web_name": web_name,
             "gw": x, "team_code": team,
-            "n_fixtures": n_fix, "is_dgw": int(n_fix == 2),
-            **hist_feat, **prev_feat,
+            **pre_feat, **hist_feat, **prev_feat,
             **{f"pos_{v}": int(pos == v) for v in ("GKP", "DEF", "MID", "FWD")},
-            **opp_feat, "home_frac": home_frac, **own_feat,
-            "rest_days": rest_days, "n_matches_14d": n14,
-            "is_first_match": first,
-            "label_points": int(r["event_points"]),
-        }
-        out_rows.append(row)
+            **shape_feat,
+            "label_points": int(event_points),
+        })
     return pd.DataFrame(out_rows)
 
 
@@ -525,7 +581,7 @@ def build() -> pd.DataFrame:
         # Label only complete GWs: a partly played GW has missing points and
         # fixtures. GW1 is labeled: previous-season features are its prior.
         labeled = [gw for gw in data["finished_gws"] if fully_finished(data["matches"][gw])]
-        log = team_match_log(data["matches"])
+        log = team_match_log(data["matches"], finished=data["finished_prem"])
         form_log = log if prev_log is None else pd.concat([prev_log, log], ignore_index=True)
         frames = [build_gw_rows(data, x, hist, timeline, form_log, prev_season) for x in labeled]
         prev_log = log

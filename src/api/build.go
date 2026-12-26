@@ -63,7 +63,9 @@ type Player struct {
 	Form   float64     `json:"form"`   // FPL's recent-form figure
 	Own    float64     `json:"own"`    // percent of managers owning the player
 	Meta   float64     `json:"meta"`   // yaFPL rating, 0..10; see metaRating
-	Fit    bool        `json:"fit"`    // available to play
+	Status string      `json:"status"` // raw FPL status: a available, d doubt, i injured, s suspended, u unavailable
+	Chance *int        `json:"chance"` // next-round chance %, null when absent
+	News   string      `json:"news"`   // FPL news
 	Colour string      `json:"colour"` // club colour, hex
 	Last   []LastGame  `json:"last"`   // last 3 played games, oldest first
 	Next   []NextGame  `json:"next"`   // next upcoming games
@@ -464,7 +466,9 @@ func playerRow(ix playerIndex, e Element, t Team) Player {
 		Form:   parseNum(e.Form),
 		Own:    parseNum(e.SelectedByPercent),
 		Meta:   metaRating(xp),
-		Fit:    e.Status == "a",
+		Status: e.Status,
+		Chance: e.ChanceOfPlayingNextRound,
+		News:   e.News,
 		Colour: colour,
 		Last:   last,
 		Next:   next,

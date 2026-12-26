@@ -10,7 +10,7 @@ type PriceChange = { dir: -1 | 0 | 1; net: string; pct: number };
 export type Player = {
   id: number; name: string; team: string; club: string; pos: Pos;
   price: number; pts: number; form: number; own: number; meta: number;
-  fit: boolean; colour: string;
+  status: string; chance: number | null; news: string; colour: string;
   last: Last[]; next: Next[]; pc: PriceChange;
   xp: number[]; opp: string[];
 };

@@ -1,4 +1,5 @@
 import type { Dispatch } from "react";
+import { fitnessOf } from "@/lib/fitness";
 import type { Player } from "@/lib/types";
 import type { Action } from "./state";
 
@@ -19,13 +20,14 @@ type Props = {
 };
 
 export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDragId, onTap }: Props) {
+  const f = fitnessOf(p);
   return (
     <div
       data-pid={p.id}
       draggable
       onDragStart={(e) => { e.dataTransfer.setData("text/plain", String(p.id)); e.dataTransfer.effectAllowed = "move"; setDragId(p.id); }}
       onDragEnd={() => setDragId(null)}
-      className={`relative h-full max-h-[118px] w-[112px] cursor-grab rounded-xl border-2 bg-white px-2 py-1.5 text-center transition-[border-color,transform] duration-150 hover:-translate-y-0.5 max-[1020px]:h-auto max-[1020px]:max-h-none max-[1020px]:w-auto max-[1020px]:min-w-0 max-[1020px]:max-w-[80px] max-[1020px]:flex-1 max-[1020px]:px-0.5 max-[1020px]:py-1 ${armed ? "border-[#ffd54a] shadow-[0_0_0_3px_rgba(255,213,74,0.55)]" : "border-transparent"}`}
+      className={`relative h-full max-h-[118px] w-[112px] cursor-grab rounded-xl border-2 px-2 py-1.5 text-center transition-[border-color,transform] duration-150 hover:-translate-y-0.5 max-[1020px]:h-auto max-[1020px]:max-h-none max-[1020px]:w-auto max-[1020px]:min-w-0 max-[1020px]:max-w-[80px] max-[1020px]:flex-1 max-[1020px]:px-0.5 max-[1020px]:py-1 ${f ? f.bg : "bg-white"} ${armed ? "border-[#ffd54a] shadow-[0_0_0_3px_rgba(255,213,74,0.55)]" : f ? f.border : "border-transparent"}`}
     >
       <button
         type="button"
@@ -63,7 +65,7 @@ export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDra
           {captain ? "C" : "V"}
         </span>
       )}
-      <div className="flex justify-center">
+      <div className={`flex justify-center ${f ? "[@media(max-height:800px)]:hidden" : ""}`}>
         <svg viewBox="0 0 40 36" className="block h-[clamp(18px,3.4vh,30px)] w-[clamp(18px,3.4vh,30px)] max-[1020px]:h-4 max-[1020px]:w-4" aria-hidden="true">
           <path d={SHIRT} fill={p.colour} stroke="rgba(0,0,0,0.18)" strokeWidth={1} />
         </svg>
@@ -76,7 +78,13 @@ export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDra
       >
         {p.name}
       </button>
-      <div className="text-[10px] font-semibold tracking-[0.03em] text-muted uppercase [@media(max-height:800px)]:hidden max-[1020px]:hidden">{`${p.club} £${p.price.toFixed(1)} · vs ${opp}`}</div>
+      {f ? (
+        <div title={`${f.badge}${f.news ? ` — ${f.news}` : ""}`} className={`text-[10px] leading-[1.3] font-semibold truncate max-[1020px]:whitespace-normal max-[1020px]:break-words ${f.text}`}>
+          {f.badge}
+        </div>
+      ) : (
+        <div className="text-[10px] font-semibold tracking-[0.03em] text-muted uppercase [@media(max-height:800px)]:hidden max-[1020px]:hidden">{`${p.club} £${p.price.toFixed(1)} · vs ${opp}`}</div>
+      )}
       <div className="mt-0.5 flex items-center justify-center gap-1.5 max-[1020px]:gap-1">
         <span className="rounded-[7px] bg-[#111] px-1.5 py-px font-display text-xs font-bold text-white max-[1020px]:px-1 max-[1020px]:text-[11px]">{p.meta.toFixed(1)}</span>
         <span title={`GW${selGw} expected points`} className="text-[11px] font-bold text-green">

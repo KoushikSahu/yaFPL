@@ -118,7 +118,7 @@ export function PlayerFilters(props: Props) {
 
         <div className={GROUP}>
           <label className="flex items-center justify-between text-sm font-medium">
-            <span>Fit players only</span>
+            <span>Available only</span>
             <span className="relative w-[42px] h-6 flex-none">
               <input
                 type="checkbox"

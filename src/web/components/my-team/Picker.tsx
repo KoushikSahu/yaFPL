@@ -1,4 +1,5 @@
 import { memo, useMemo, useState, type Dispatch } from "react";
+import { fitnessOf } from "@/lib/fitness";
 import { initials } from "@/lib/format";
 import { POSITIONS, type Player, type Pos } from "@/lib/types";
 import { FOCUS } from "./Slot";
@@ -105,13 +106,14 @@ export const Picker = memo(function Picker({ setDragId, players, rows, left, bud
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
           {list.slice(0, SHOWN).map((p) => {
             const issue = replacing ? null : squadIssue(rows, p, undefined, budget);
+            const f = fitnessOf(p);
             return (
             <div
               key={p.id}
               draggable
               onDragStart={(e) => { e.dataTransfer.setData("text/plain", String(p.id)); e.dataTransfer.effectAllowed = "copy"; setDragId(p.id); }}
               onDragEnd={() => setDragId(null)}
-              className="flex flex-none cursor-grab flex-col gap-2 rounded-xl border border-border p-[9px_10px] active:cursor-grabbing"
+              className={`flex flex-none cursor-grab flex-col gap-2 rounded-xl border p-[9px_10px] active:cursor-grabbing ${f ? `${f.bg} ${f.border}` : "border-border"}`}
             >
               <div className="flex items-center gap-2.5">
               <div
@@ -123,6 +125,7 @@ export const Picker = memo(function Picker({ setDragId, players, rows, left, bud
               <div className="min-w-0">
                 <div className="text-[13px] leading-[1.3] font-semibold">{p.name}</div>
                 <div className="text-[11px] text-muted">{`${p.team} · ${p.pos} · £${p.price.toFixed(1)}m · GW${selGw} ${xpAt(p, gi).toFixed(1)} xPts`}</div>
+                {f && <span className={`inline-block mt-0.5 text-[11px] font-semibold tracking-[0.02em] border rounded-full px-[9px] py-0.5 whitespace-nowrap ${f.pill}`}>{f.badge}</span>}
               </div>
               <div className="ml-auto flex-none rounded-lg bg-[#111] px-[9px] py-1 font-display text-sm font-bold text-white">{p.meta.toFixed(1)}</div>
               <button
@@ -135,6 +138,7 @@ export const Picker = memo(function Picker({ setDragId, players, rows, left, bud
                 {replacing ? "Replace" : "Add"}
               </button>
               </div>
+              {f?.news && <p className={`text-[11px] font-medium break-words ${f.text}`}>{f.news}</p>}
               <div className="grid grid-cols-5 gap-1" title="Next 5 fixtures · expected points">
                 {p.next.map((g, i) => (
                   <div key={i} className="rounded-md bg-bg px-1 py-0.5 text-center leading-tight">

@@ -65,7 +65,7 @@ export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDra
           {captain ? "C" : "V"}
         </span>
       )}
-      <div className={`flex justify-center ${f ? "[@media(max-height:800px)]:hidden" : ""}`}>
+      <div className={`flex justify-center ${f ? "min-[1021px]:hidden" : ""}`}>
         <svg viewBox="0 0 40 36" className="block h-[clamp(18px,3.4vh,30px)] w-[clamp(18px,3.4vh,30px)] max-[1020px]:h-4 max-[1020px]:w-4" aria-hidden="true">
           <path d={SHIRT} fill={p.colour} stroke="rgba(0,0,0,0.18)" strokeWidth={1} />
         </svg>
@@ -78,13 +78,12 @@ export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDra
       >
         {p.name}
       </button>
-      {f ? (
+      {f && (
         <div title={`${f.badge}${f.news ? ` — ${f.news}` : ""}`} className={`text-[10px] leading-[1.3] font-semibold truncate max-[1020px]:whitespace-normal max-[1020px]:break-words ${f.text}`}>
           {f.badge}
         </div>
-      ) : (
-        <div className="text-[10px] font-semibold tracking-[0.03em] text-muted uppercase [@media(max-height:800px)]:hidden max-[1020px]:hidden">{`${p.club} £${p.price.toFixed(1)} · vs ${opp}`}</div>
       )}
+      <div className="text-[10px] font-semibold tracking-[0.03em] text-muted uppercase [@media(max-height:800px)]:hidden max-[1020px]:hidden">{`${p.club} £${p.price.toFixed(1)} · vs ${opp}`}</div>
       <div className="mt-0.5 flex items-center justify-center gap-1.5 max-[1020px]:gap-1">
         <span className="rounded-[7px] bg-[#111] px-1.5 py-px font-display text-xs font-bold text-white max-[1020px]:px-1 max-[1020px]:text-[11px]">{p.meta.toFixed(1)}</span>
         <span title={`GW${selGw} expected points`} className="text-[11px] font-bold text-green">

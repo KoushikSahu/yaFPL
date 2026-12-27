@@ -64,7 +64,7 @@ type Player struct {
 	Own    float64     `json:"own"`    // percent of managers owning the player
 	Meta   float64     `json:"meta"`   // yaFPL rating, 0..10; see metaRating
 	Status string      `json:"status"` // raw FPL status: a available, d doubt, i injured, s suspended, u unavailable
-	Chance *int        `json:"chance"` // next-round chance %, null when absent
+	Chance *int        `json:"chance"` // next-round chance %, nil when FPL gives none (0 is a real 0%)
 	News   string      `json:"news"`   // FPL news
 	Colour string      `json:"colour"` // club colour, hex
 	Last   []LastGame  `json:"last"`   // last 3 played games, oldest first

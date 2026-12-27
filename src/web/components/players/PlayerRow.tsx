@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from "react";
+import { fitnessOf } from "@/lib/fitness";
 import { initials } from "@/lib/format";
 import type { ListPlayer } from "@/lib/types";
 
@@ -28,9 +29,10 @@ function PlayerRowImpl({ player: p }: { player: ListPlayer }) {
   const dir = p.pc.dir > 0 ? "up" : p.pc.dir < 0 ? "down" : "flat";
   const tip = `${p.pc.pct}% towards a price ${dir === "up" ? "rise" : dir === "down" ? "fall" : "change"} · Net transfers ${p.pc.net}`;
   const pdText = dir === "flat" ? "No change due" : `${dir === "up" ? "↑" : "↓"} £0.1 · ${p.pc.pct}%`;
+  const f = fitnessOf(p);
 
   return (
-    <article className="bg-white border border-border rounded-2xl pt-[18px] px-5 pb-4 flex flex-col gap-3.5 transition-colors duration-150 hover:border-[rgba(17,17,17,0.25)]">
+    <article className={`border rounded-2xl pt-[18px] px-5 pb-4 flex flex-col gap-3.5 transition-colors duration-150 ${f ? `${f.bg} ${f.border} ${f.hover}` : "bg-white border-border hover:border-[rgba(17,17,17,0.25)]"}`}>
       <div className="flex items-center gap-3 max-[640px]:flex-wrap">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div
@@ -44,9 +46,9 @@ function PlayerRowImpl({ player: p }: { player: ListPlayer }) {
             <div className="text-[15px] font-semibold text-fg leading-[1.3] whitespace-nowrap overflow-hidden text-ellipsis">{p.name}</div>
             <div className="text-xs text-muted tracking-[0.01em]">{`${p.team} · ${p.pos} · £${p.price.toFixed(1)}`}</div>
           </div>
-          {!p.fit && (
-            <span className="text-[11px] font-semibold tracking-[0.02em] text-[#a33b3b] border border-[rgba(163,59,59,0.3)] rounded-full px-[9px] py-0.5 whitespace-nowrap">
-              Doubt
+          {f && (
+            <span className={`text-[11px] font-semibold tracking-[0.02em] border rounded-full px-[9px] py-0.5 whitespace-nowrap ${f.pill}`}>
+              {f.badge}
             </span>
           )}
         </div>
@@ -55,6 +57,8 @@ function PlayerRowImpl({ player: p }: { player: ListPlayer }) {
           <span className="font-display font-bold text-[22px] leading-[1.1] tracking-[-0.01em]">{p.meta.toFixed(1)}</span>
         </div>
       </div>
+
+      {f?.news && <p className={`text-xs font-medium break-words ${f.text}`}>{f.news}</p>}
 
       <div className="grid grid-cols-4 gap-2.5 bg-surface border border-border rounded-xl px-3.5 py-[11px] max-[640px]:grid-cols-2 max-[640px]:gap-y-3">
         <Metric

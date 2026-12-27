@@ -83,7 +83,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
           (pos.length === 0 || pos.includes(p.pos)) &&
           (clubs.length === 0 || clubs.includes(p.club)) &&
           p.price <= maxPrice + 1e-9 &&
-          (!fitOnly || p.fit) &&
+          (!fitOnly || p.status === "a") &&
           (!diffOnly || p.own < 20)
         );
       })
@@ -102,7 +102,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
     ...pos.map((p) => ({ key: `pos-${p}`, label: p, clear: () => setPos(pos.filter((x) => x !== p)) })),
     ...clubs.map((c) => ({ key: `club-${c}`, label: c, clear: () => setClubs(clubs.filter((x) => x !== c)) })),
     ...(maxPrice < PMAX ? [{ key: "price", label: `≤ £${maxPrice.toFixed(1)}`, clear: () => setMaxPrice(PMAX) }] : []),
-    ...(fitOnly ? [{ key: "fit", label: "Fit only", clear: () => setFitOnly(false) }] : []),
+    ...(fitOnly ? [{ key: "fit", label: "Available only", clear: () => setFitOnly(false) }] : []),
     ...(diffOnly ? [{ key: "diff", label: "<20% owned", clear: () => setDiffOnly(false) }] : []),
   ];
 

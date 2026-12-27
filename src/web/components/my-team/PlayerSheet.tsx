@@ -1,4 +1,5 @@
 import { type Dispatch, useEffect, useRef } from "react";
+import { fitnessOf } from "@/lib/fitness";
 import type { Player } from "@/lib/types";
 import { FOCUS, SHIRT } from "./Slot";
 import { type Action, type Role, oppAt, xpAt } from "./state";
@@ -30,6 +31,7 @@ export function PlayerSheet({ p, role, captain, vice, gi, selGw, dispatch, onRep
     onClose();
   };
   const starter = role === "S";
+  const f = fitnessOf(p);
 
   return (
     <dialog
@@ -59,6 +61,12 @@ export function PlayerSheet({ p, role, captain, vice, gi, selGw, dispatch, onRep
             <div className="text-xs font-semibold text-muted">{`GW${selGw} vs ${oppAt(p, gi)} · ${xpAt(p, gi).toFixed(1)} xP · Meta ${p.meta.toFixed(1)}`}</div>
           </div>
         </div>
+        {f && (
+          <div className={`rounded-xl border p-3 ${f.bg} ${f.border}`}>
+            <span className={`inline-block text-[11px] font-semibold tracking-[0.02em] border rounded-full px-[9px] py-0.5 whitespace-nowrap ${f.pill}`}>{f.badge}</span>
+            {f.news && <p className={`mt-1.5 text-xs font-medium break-words ${f.text}`}>{f.news}</p>}
+          </div>
+        )}
         <button type="button" aria-pressed={captain} disabled={!starter} onClick={done(() => dispatch({ type: "lead", id: p.id, which: "C" }))} className={BTN}>
           Make captain
         </button>

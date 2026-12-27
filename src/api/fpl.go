@@ -95,24 +95,26 @@ type PriceProjection struct {
 
 // Element is one player in the bootstrap.
 type Element struct {
-	ID                     int               `json:"id"`
-	FirstName              string            `json:"first_name"`
-	SecondName             string            `json:"second_name"`
-	KnownName              string            `json:"known_name"`
-	WebName                string            `json:"web_name"`
-	Team                   int               `json:"team"`
-	ElementType            int               `json:"element_type"`
-	NowCost                int               `json:"now_cost"`
-	TotalPoints            int               `json:"total_points"`
-	Form                   string            `json:"form"`
-	SelectedByPercent      string            `json:"selected_by_percent"`
-	Status                 string            `json:"status"`
-	Removed                bool              `json:"removed"`
-	TransfersInEvent       int               `json:"transfers_in_event"`
-	TransfersOutEvent      int               `json:"transfers_out_event"`
-	PriceChangePercent     string            `json:"price_change_percent"`
-	PriceChangeLockedUntil string            `json:"price_change_locked_until"`
-	PriceChangeProjections []PriceProjection `json:"price_change_projections"`
+	ID                       int               `json:"id"`
+	FirstName                string            `json:"first_name"`
+	SecondName               string            `json:"second_name"`
+	KnownName                string            `json:"known_name"`
+	WebName                  string            `json:"web_name"`
+	Team                     int               `json:"team"`
+	ElementType              int               `json:"element_type"`
+	NowCost                  int               `json:"now_cost"`
+	TotalPoints              int               `json:"total_points"`
+	Form                     string            `json:"form"`
+	SelectedByPercent        string            `json:"selected_by_percent"`
+	Status                   string            `json:"status"`
+	ChanceOfPlayingNextRound *int              `json:"chance_of_playing_next_round"`
+	News                     string            `json:"news"`
+	Removed                  bool              `json:"removed"`
+	TransfersInEvent         int               `json:"transfers_in_event"`
+	TransfersOutEvent        int               `json:"transfers_out_event"`
+	PriceChangePercent       string            `json:"price_change_percent"`
+	PriceChangeLockedUntil   string            `json:"price_change_locked_until"`
+	PriceChangeProjections   []PriceProjection `json:"price_change_projections"`
 }
 
 // Fixture is one match; Event is nil when it is not assigned to a GW.

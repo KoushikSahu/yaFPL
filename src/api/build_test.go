@@ -75,7 +75,7 @@ func testBootstrap() Bootstrap {
 		},
 		Elements: []Element{
 			{ID: 101, FirstName: "Test", SecondName: "Mid", Team: 1, ElementType: 3, NowCost: 54, Form: "7.8", SelectedByPercent: "44.7", Status: "a"},
-			{ID: 102, FirstName: "Test", SecondName: "Def", KnownName: "Defo", Team: 2, ElementType: 2, NowCost: 45, Status: "d"},
+			{ID: 102, FirstName: "Test", SecondName: "Def", KnownName: "Defo", Team: 2, ElementType: 2, NowCost: 45, Status: "d", ChanceOfPlayingNextRound: new(75), News: "Knee injury"},
 			{ID: 103, FirstName: "Test", SecondName: "Fwd", Team: 3, ElementType: 4, NowCost: 90, Status: "a"},
 			{ID: 104, FirstName: "No", SecondName: "Preds", Team: 1, ElementType: 1, Status: "a"},
 			{ID: 105, FirstName: "Gone", SecondName: "Player", Team: 1, ElementType: 1, Removed: true},
@@ -160,7 +160,7 @@ func TestBuildPlayers(t *testing.T) {
 	}
 
 	mid := findPlayer(t, b, 101)
-	if mid.Name != "Test Mid" || mid.Club != "ARS" || mid.Pos != "MID" || mid.Price != 5.4 || mid.Colour != teamColours["ARS"] || !mid.Fit {
+	if mid.Name != "Test Mid" || mid.Club != "ARS" || mid.Pos != "MID" || mid.Price != 5.4 || mid.Colour != teamColours["ARS"] || mid.Status != "a" || mid.Chance != nil || mid.News != "" {
 		t.Errorf("player 101 fields: %+v", mid)
 	}
 	if fmt.Sprint(mid.XP) != "[6.46 6 6 6 6 6]" {
@@ -187,8 +187,8 @@ func TestBuildPlayers(t *testing.T) {
 	}
 
 	def := findPlayer(t, b, 102)
-	if def.Name != "Defo" || def.Fit {
-		t.Errorf("player 102 name/fit = %q/%v", def.Name, def.Fit)
+	if def.Name != "Defo" || def.Status != "d" || def.Chance == nil || *def.Chance != 75 || def.News != "Knee injury" {
+		t.Errorf("player 102 name/fitness = %q/%q/%v/%q", def.Name, def.Status, def.Chance, def.News)
 	}
 	// Blank GW: opp "—" and xP 0 even though pred_points is 5.
 	if def.Opp[1] != noFixture || def.XP[1] != 0 {

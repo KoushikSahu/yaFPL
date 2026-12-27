@@ -53,25 +53,26 @@ type TeamRef struct {
 
 // Player is one row of the My Team / Player Centre pages.
 type Player struct {
-	ID     int         `json:"id"`
-	Name   string      `json:"name"`
-	Team   string      `json:"team"`   // full club name
-	Club   string      `json:"club"`   // club short code, e.g. "ARS"
-	Pos    string      `json:"pos"`    // GKP, DEF, MID or FWD
-	Price  float64     `json:"price"`  // in £m
-	Pts    int         `json:"pts"`    // season total points
-	Form   float64     `json:"form"`   // FPL's recent-form figure
-	Own    float64     `json:"own"`    // percent of managers owning the player
-	Meta   float64     `json:"meta"`   // yaFPL rating, 0..10; see metaRating
-	Status string      `json:"status"` // raw FPL status: a available, d doubt, i injured, s suspended, u unavailable
-	Chance *int        `json:"chance"` // next-round chance %, nil when FPL gives none (0 is a real 0%)
-	News   string      `json:"news"`   // FPL news
-	Colour string      `json:"colour"` // club colour, hex
-	Last   []LastGame  `json:"last"`   // last 3 played games, oldest first
-	Next   []NextGame  `json:"next"`   // next upcoming games
-	PC     PriceChange `json:"pc"`     // price-change signal
-	XP     []float64   `json:"xp"`     // predicted points per GW in PlayersPage.GWs
-	Opp    []string    `json:"opp"`    // opponents per GW in PlayersPage.GWs; "—" for a blank GW
+	ID      int         `json:"id"`
+	Name    string      `json:"name"`
+	Team    string      `json:"team"`    // full club name
+	Club    string      `json:"club"`    // club short code, e.g. "ARS"
+	Pos     string      `json:"pos"`     // GKP, DEF, MID or FWD
+	Price   float64     `json:"price"`   // in £m
+	Pts     int         `json:"pts"`     // season total points
+	Minutes int         `json:"minutes"` // season total minutes
+	Form    float64     `json:"form"`    // FPL's recent-form figure
+	Own     float64     `json:"own"`     // percent of managers owning the player
+	Meta    float64     `json:"meta"`    // yaFPL rating, 0..10; see metaRating
+	Status  string      `json:"status"`  // raw FPL status: a available, d doubt, i injured, s suspended, u unavailable
+	Chance  *int        `json:"chance"`  // next-round chance %, nil when FPL gives none (0 is a real 0%)
+	News    string      `json:"news"`    // FPL news
+	Colour  string      `json:"colour"`  // club colour, hex
+	Last    []LastGame  `json:"last"`    // last 3 played games, oldest first
+	Next    []NextGame  `json:"next"`    // next upcoming games
+	PC      PriceChange `json:"pc"`      // price-change signal
+	XP      []float64   `json:"xp"`      // predicted points per GW in PlayersPage.GWs
+	Opp     []string    `json:"opp"`     // opponents per GW in PlayersPage.GWs; "—" for a blank GW
 }
 
 // LastGame is a played fixture and the points the player scored in it.
@@ -456,25 +457,26 @@ func playerRow(ix playerIndex, e Element, t Team) Player {
 		next = append(next, NextGame{Opp: opp, Venue: venue, Diff: difficulty(f, e.Team), XP: round2(x / float64(n))})
 	}
 	return Player{
-		ID:     e.ID,
-		Name:   playerName(e),
-		Team:   t.Name,
-		Club:   t.ShortName,
-		Pos:    pos[e.ElementType],
-		Price:  float64(e.NowCost) / 10,
-		Pts:    e.TotalPoints,
-		Form:   parseNum(e.Form),
-		Own:    parseNum(e.SelectedByPercent),
-		Meta:   metaRating(xp),
-		Status: e.Status,
-		Chance: e.ChanceOfPlayingNextRound,
-		News:   e.News,
-		Colour: colour,
-		Last:   last,
-		Next:   next,
-		PC:     priceChange(e),
-		XP:     xp,
-		Opp:    oppFor(e.Team, ix.gws, ix.oppAt),
+		ID:      e.ID,
+		Name:    playerName(e),
+		Team:    t.Name,
+		Club:    t.ShortName,
+		Pos:     pos[e.ElementType],
+		Price:   float64(e.NowCost) / 10,
+		Pts:     e.TotalPoints,
+		Minutes: e.Minutes,
+		Form:    parseNum(e.Form),
+		Own:     parseNum(e.SelectedByPercent),
+		Meta:    metaRating(xp),
+		Status:  e.Status,
+		Chance:  e.ChanceOfPlayingNextRound,
+		News:    e.News,
+		Colour:  colour,
+		Last:    last,
+		Next:    next,
+		PC:      priceChange(e),
+		XP:      xp,
+		Opp:     oppFor(e.Team, ix.gws, ix.oppAt),
 	}
 }
 

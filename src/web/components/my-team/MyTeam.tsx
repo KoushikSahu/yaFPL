@@ -10,6 +10,7 @@ import { GwSelector } from "./GwSelector";
 import { Picker } from "./Picker";
 import { Pitch } from "./Pitch";
 import { PlayerSheet } from "./PlayerSheet";
+import { optimizeGw } from "./optimize";
 import { type Role, initialState, loadSaved, makeReducer, missingSlots, saveSquad, spentOf, starters, toRows, xpAt } from "./state";
 import "./my-team.css";
 
@@ -79,6 +80,35 @@ export function MyTeam({ data }: { data: Bundle | null }) {
   }, []);
   const onDone = useCallback(() => setReplaceId(null), []);
 
+  const canOptimize = Boolean(data && state.hydrated && gi >= 0 && players.some((p) => gi < p.xp.length));
+  const onOptimize = useCallback(() => {
+    if (!canOptimize) return;
+    const res = optimizeGw({ players, rows, budget: state.budget, gi, captain: state.captain, vice: state.vice });
+    if (!res.ok) {
+      dispatch({
+        type: "optimize",
+        message: `Cannot optimize for GW${state.selGw} — no legal squad fits the current budget and club limits.`,
+      });
+      return;
+    }
+    if (!res.changed) {
+      dispatch({ type: "optimize", message: `Already optimal for GW${state.selGw}.` });
+      return;
+    }
+    setReplaceId(null);
+    setSheetId(null);
+    dispatch({
+      type: "optimize",
+      squad: res.entries,
+      captain: res.captain,
+      vice: res.vice,
+      message:
+        res.added > 0
+          ? `Filled ${res.added} slot${res.added === 1 ? "" : "s"} and optimized for GW${state.selGw} · ${res.total.toFixed(1)} xPts`
+          : `Optimized for GW${state.selGw} · ${res.total.toFixed(1)} xPts`,
+    });
+  }, [canOptimize, players, rows, state.budget, gi, state.captain, state.vice, state.selGw]);
+
   return (
     <div className="flex min-h-dvh flex-col min-[1021px]:h-dvh min-[1021px]:overflow-hidden">
       <Header>
@@ -89,7 +119,16 @@ export function MyTeam({ data }: { data: Bundle | null }) {
         <div className="grid h-full grid-cols-[minmax(0,1fr)_360px] gap-5 max-[1020px]:h-auto max-[1020px]:grid-cols-1">
           <div className="flex min-h-0 min-w-0 flex-col">
             <Budget rows={rows} budget={state.budget} spent={spent} left={left} dispatch={dispatch} />
-            <GwSelector gws={gws} selGw={state.selGw} total={total} hasCaptain={!!captain} dispatch={dispatch} />
+            <GwSelector
+              gws={gws}
+              selGw={state.selGw}
+              total={total}
+              hasCaptain={!!captain}
+              canOptimize={canOptimize}
+              onOptimize={onOptimize}
+              optimizeMsg={state.flash?.where === "optimizeMsg" ? state.flash.text : null}
+              dispatch={dispatch}
+            />
             <Pitch rows={rows} gi={gi} state={state} drag={drag} dispatch={dispatch} setDragId={setDragId} onDrop={onDrop} onOpen={setSheetId} />
           </div>
           <aside className="flex min-h-0 flex-col gap-3">

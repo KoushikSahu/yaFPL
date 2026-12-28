@@ -4,15 +4,16 @@ import { BUDGET, type Entry, MAX_XI, QUOTA, type Row, XI_MIN, countPos, missingS
 const EPS = 1e-9;
 const TOP_XP = 8;
 const TOP_VALUE = 3;
+const CHEAP_BUFFER = 4;
 const NODE_LIMIT = 4_000;
 const TOTAL_NODE_LIMIT = 15_000;
 
 type Formation = readonly [number, number, number, number];
 type Cand = { p: Player; xp: number; cost: number; posIdx: number; clubIdx: number };
 
+const POS_COUNT = POSITIONS.length;
 const POS_INDEX: Record<Pos, number> = { GKP: 0, DEF: 1, MID: 2, FWD: 3 };
 const QUOTA_ARR = [QUOTA.GKP, QUOTA.DEF, QUOTA.MID, QUOTA.FWD] as const;
-
 const FORMATIONS: Formation[] = (() => {
   const out: Formation[] = [];
   for (let d = XI_MIN.DEF; d <= QUOTA.DEF; d++) {
@@ -39,20 +40,25 @@ function cmpCheap(a: Cand, b: Cand): number {
   return cmpCand(a, b);
 }
 
+function prefixXp(list: readonly Cand[]): number[] {
+  const pref = [0];
+  for (let i = 0; i < list.length; i++) pref.push(pref[i] + list[i].xp);
+  return pref;
+}
+
 function score15(byPos: readonly Cand[][]): { total: number; formation: Formation } {
+  const [gkps, defs, mids, fwds] = byPos;
+  const capXp = Math.max(gkps[0].xp, defs[0].xp, mids[0].xp, fwds[0].xp);
+  const gkpXp = gkps[0].xp;
+  const defPref = prefixXp(defs);
+  const midPref = prefixXp(mids);
+  const fwdPref = prefixXp(fwds);
+
   let bestTotal = -Infinity;
   let bestF: Formation = FORMATIONS[0];
-  const capXp = Math.max(byPos[0][0].xp, byPos[1][0].xp, byPos[2][0].xp, byPos[3][0].xp);
-
-  const p1 = byPos[1], p2 = byPos[2], p3 = byPos[3];
-  const s0 = byPos[0][0].xp;
-  const pref1 = [0, p1[0].xp, p1[0].xp + p1[1].xp, p1[0].xp + p1[1].xp + p1[2].xp, p1[0].xp + p1[1].xp + p1[2].xp + p1[3].xp, p1[0].xp + p1[1].xp + p1[2].xp + p1[3].xp + p1[4].xp];
-  const pref2 = [0, p2[0].xp, p2[0].xp + p2[1].xp, p2[0].xp + p2[1].xp + p2[2].xp, p2[0].xp + p2[1].xp + p2[2].xp + p2[3].xp, p2[0].xp + p2[1].xp + p2[2].xp + p2[3].xp + p2[4].xp];
-  const pref3 = [0, p3[0].xp, p3[0].xp + p3[1].xp, p3[0].xp + p3[1].xp + p3[2].xp];
-
-  for (let i = 0; i < FORMATIONS.length; i++) {
-    const f = FORMATIONS[i];
-    const total = s0 + pref1[f[1]] + pref2[f[2]] + pref3[f[3]] + capXp;
+  for (const f of FORMATIONS) {
+    const [, defCount, midCount, fwdCount] = f;
+    const total = gkpXp + defPref[defCount] + midPref[midCount] + fwdPref[fwdCount] + capXp;
     if (total > bestTotal + EPS) {
       bestTotal = total;
       bestF = f;
@@ -66,11 +72,11 @@ function buildLineup(byPos: readonly Cand[][]): { entries: Entry[]; captain: num
   const xi: Cand[] = [];
   const benchOut: Cand[] = [];
 
-  for (let pi = 0; pi < 4; pi++) {
+  for (let pi = 0; pi < POS_COUNT; pi++) {
     const cut = formation[pi];
     for (let i = 0; i < byPos[pi].length; i++) {
       if (i < cut) xi.push(byPos[pi][i]);
-      else if (pi > 0) benchOut.push(byPos[pi][i]);
+      else if (pi !== POS_INDEX.GKP) benchOut.push(byPos[pi][i]);
     }
   }
 
@@ -79,7 +85,7 @@ function buildLineup(byPos: readonly Cand[][]): { entries: Entry[]; captain: num
 
   const entries: Entry[] = [
     ...xi.map((c): Entry => ({ id: c.p.id, role: "S" })),
-    { id: byPos[0][1].p.id, role: "B" },
+    { id: byPos[POS_INDEX.GKP][1].p.id, role: "B" },
     ...benchOut.map((c): Entry => ({ id: c.p.id, role: "B" })),
   ];
   return { entries, captain: leaders[0].p.id, vice: leaders[1].p.id, total };
@@ -128,7 +134,7 @@ function buildStarterPool(eligible: Cand[], cheap: Cand[], needCount: number): C
   for (let i = 0; i < Math.min(TOP_VALUE, byValue.length); i++) add(byValue[i]);
 
   // Include enough cheap club-diverse fillers so tight-budget feasible squads stay reachable.
-  const cheapTarget = needCount + 4;
+  const cheapTarget = needCount + CHEAP_BUFFER;
   const clubSeen = new Map<number, number>();
   let cheapAdded = 0;
   for (let i = 0; i < cheap.length && cheapAdded < cheapTarget; i++) {
@@ -153,7 +159,7 @@ function findFeasibleSeed(
   remFloatBudget: number,
 ): Cand[][] | null {
   const slots: number[] = [];
-  for (let pi = 0; pi < 4; pi++) for (let i = 0; i < needPos[pi]; i++) slots.push(pi);
+  for (let pi = 0; pi < POS_COUNT; pi++) for (let i = 0; i < needPos[pi]; i++) slots.push(pi);
   const N = slots.length;
   const minRem = new Float64Array(N + 1);
   for (let i = N - 1; i >= 0; i--) minRem[i] = minRem[i + 1] + (cheapPool[slots[i]][0]?.p.price ?? Infinity);
@@ -193,7 +199,7 @@ function findFeasibleSeed(
     existingByPos[3].slice(),
   ];
   for (let i = 0; i < picked.length; i++) out[picked[i].posIdx].push(picked[i]);
-  for (let pi = 0; pi < 4; pi++) out[pi].sort(cmpCand);
+  for (let pi = 0; pi < POS_COUNT; pi++) out[pi].sort(cmpCand);
   return out;
 }
 
@@ -270,7 +276,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
   }
 
   const clubCounts = new Int8Array(clubMap.size);
-  for (let pi = 0; pi < 4; pi++) {
+  for (let pi = 0; pi < POS_COUNT; pi++) {
     for (const c of existingByPos[pi]) {
       clubCounts[c.clubIdx]++;
       if (clubCounts[c.clubIdx] > MAX_PER_CLUB) return { ok: false, error: "over_club_limit" };
@@ -280,7 +286,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
   const needPos = [0, 0, 0, 0];
   const cheapPool: Cand[][] = [[], [], [], []];
   const starterPool: Cand[][] = [[], [], [], []];
-  for (let pi = 0; pi < 4; pi++) {
+  for (let pi = 0; pi < POS_COUNT; pi++) {
     needPos[pi] = QUOTA_ARR[pi] - existingByPos[pi].length;
     if (needPos[pi] === 0) continue;
     const avail = allEligible[pi].filter((c) => clubCounts[c.clubIdx] < MAX_PER_CLUB);
@@ -304,7 +310,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
   if (remBudgetTenths < 0) return { ok: false, error: "over_budget" };
 
   let maxPossibleStarterCost = 0;
-  for (let pi = 0; pi < 4; pi++) {
+  for (let pi = 0; pi < POS_COUNT; pi++) {
     if (needPos[pi] === 0) continue;
     const byCostDesc = starterPool[pi].map((c) => c.cost).sort((a, b) => b - a);
     for (let i = 0; i < Math.min(needPos[pi], byCostDesc.length); i++) maxPossibleStarterCost += byCostDesc[i];
@@ -317,7 +323,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
   const posMaxXp = [0, 0, 0, 0];
   const minBenchCost: number[][] = [[], [], [], []];
 
-  for (let pi = 0; pi < 4; pi++) {
+  for (let pi = 0; pi < POS_COUNT; pi++) {
     const maxC = needPos[pi];
     const dp: Float64Array[] = Array.from({ length: maxC + 1 }, () => new Float64Array(dpBudget + 1).fill(-Infinity));
     dp[0].fill(0);
@@ -361,8 +367,8 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
   const tasks: Task[] = [];
 
   for (const f of FORMATIONS) {
-    const lo = [0, 1, 2, 3].map((pi) => Math.max(0, f[pi] - existingByPos[pi].length));
-    const hi = [0, 1, 2, 3].map((pi) => Math.min(needPos[pi], f[pi]));
+    const lo = POSITIONS.map((_, pi) => Math.max(0, f[pi] - existingByPos[pi].length));
+    const hi = POSITIONS.map((_, pi) => Math.min(needPos[pi], f[pi]));
     for (let k0 = lo[0]; k0 <= hi[0]; k0++) {
       for (let k1 = lo[1]; k1 <= hi[1]; k1++) {
         for (let k2 = lo[2]; k2 <= hi[2]; k2++) {
@@ -388,7 +394,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
             let remSingleMax = 0;
             let posUbSum = 0;
             let feasible = true;
-            for (let pi = 0; pi < 4; pi++) {
+            for (let pi = 0; pi < POS_COUNT; pi++) {
               const exCount = f[pi] - k[pi];
               for (let i = 0; i < exCount; i++) {
                 const xp = existingByPos[pi][i].xp;
@@ -429,7 +435,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
 
     const slots: number[] = [];
     const benchSlots: number[] = [];
-    for (let pi = 0; pi < 4; pi++) {
+    for (let pi = 0; pi < POS_COUNT; pi++) {
       for (let i = 0; i < task.k[pi]; i++) slots.push(pi);
       for (let i = 0; i < task.benchNeed[pi]; i++) benchSlots.push(pi);
     }
@@ -441,7 +447,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
     remUB[M] = new Float64Array(sBudget + 1);
     let tail = remUB[M];
     let slotEnd = M;
-    for (let pi = 3; pi >= 0; pi--) {
+    for (let pi = POS_COUNT - 1; pi >= 0; pi--) {
       const cnt = task.k[pi];
       if (cnt === 0) continue;
       const pool = starterPool[pi];
@@ -531,7 +537,7 @@ export function optimizeGw({ players, rows, budget = BUDGET, gi, captain = null,
         ];
         for (let i = 0; i < pickedStarters.length; i++) candByPos[pickedStarters[i].posIdx].push(pickedStarters[i]);
         for (let i = 0; i < pickedBench.length; i++) candByPos[pickedBench[i].posIdx].push(pickedBench[i]);
-        for (let pi = 0; pi < 4; pi++) candByPos[pi].sort(cmpCand);
+        for (let pi = 0; pi < POS_COUNT; pi++) candByPos[pi].sort(cmpCand);
 
         const { total } = score15(candByPos);
         if (total > bestTotal + EPS) {

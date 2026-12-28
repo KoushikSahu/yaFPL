@@ -74,7 +74,7 @@ func testBootstrap() Bootstrap {
 			{ID: 3, Name: "Fulham", ShortName: "FUL"},
 		},
 		Elements: []Element{
-			{ID: 101, FirstName: "Test", SecondName: "Mid", Team: 1, ElementType: 3, NowCost: 54, Form: "7.8", SelectedByPercent: "44.7", Status: "a"},
+			{ID: 101, FirstName: "Test", SecondName: "Mid", Team: 1, ElementType: 3, NowCost: 54, Minutes: 720, Form: "7.8", SelectedByPercent: "44.7", Status: "a"},
 			{ID: 102, FirstName: "Test", SecondName: "Def", KnownName: "Defo", Team: 2, ElementType: 2, NowCost: 45, Status: "d", ChanceOfPlayingNextRound: new(75), News: "Knee injury"},
 			{ID: 103, FirstName: "Test", SecondName: "Fwd", Team: 3, ElementType: 4, NowCost: 90, Status: "a"},
 			{ID: 104, FirstName: "No", SecondName: "Preds", Team: 1, ElementType: 1, Status: "a"},
@@ -160,7 +160,7 @@ func TestBuildPlayers(t *testing.T) {
 	}
 
 	mid := findPlayer(t, b, 101)
-	if mid.Name != "Test Mid" || mid.Club != "ARS" || mid.Pos != "MID" || mid.Price != 5.4 || mid.Colour != teamColours["ARS"] || mid.Status != "a" || mid.Chance != nil || mid.News != "" {
+	if mid.Name != "Test Mid" || mid.Club != "ARS" || mid.Pos != "MID" || mid.Price != 5.4 || mid.Minutes != 720 || mid.Colour != teamColours["ARS"] || mid.Status != "a" || mid.Chance != nil || mid.News != "" {
 		t.Errorf("player 101 fields: %+v", mid)
 	}
 	if fmt.Sprint(mid.XP) != "[6.46 6 6 6 6 6]" {

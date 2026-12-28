@@ -104,6 +104,7 @@ type Element struct {
 	ElementType              int               `json:"element_type"`
 	NowCost                  int               `json:"now_cost"`
 	TotalPoints              int               `json:"total_points"`
+	Minutes                  int               `json:"minutes"`
 	Form                     string            `json:"form"`
 	SelectedByPercent        string            `json:"selected_by_percent"`
 	Status                   string            `json:"status"`

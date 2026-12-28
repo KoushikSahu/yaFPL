@@ -1,18 +1,18 @@
 import { MAX_PER_CLUB, POSITIONS, type Player, type Pos } from "@/lib/types";
 
 export const STORAGE_KEY = "yafpl.myteam.v1";
-const BUDGET = 100;
+export const BUDGET = 100;
 export const QUOTA: Record<Pos, number> = { GKP: 2, DEF: 5, MID: 5, FWD: 3 };
 const NO_FIXTURE = "—";
 
-const MAX_XI = 11;
+export const MAX_XI = 11;
 const MAX_BENCH = 4;
-const XI_MIN: Record<Pos, number> = { GKP: 1, DEF: 3, MID: 2, FWD: 1 };
+export const XI_MIN: Record<Pos, number> = { GKP: 1, DEF: 3, MID: 2, FWD: 1 };
 
 export type Role = "S" | "B";
 export type Entry = { id: number; role: Role };
 export type Row = { p: Player; role: Role };
-export type Flash = { where: "pitchMsg" | "pickMsg" | "comboMsg"; text: string };
+export type Flash = { where: "pitchMsg" | "pickMsg" | "comboMsg" | "optimizeMsg"; text: string };
 export type Saved = { season: string; s: [number, Role][]; c: number | null; v: number | null; b: number | null };
 export type State = {
   squad: Entry[];
@@ -36,6 +36,7 @@ export type Action =
   | { type: "applyCombo"; ids: number[] }
   | { type: "transfer"; out: number; in: number }
   | { type: "gw"; gw: number }
+  | { type: "optimize"; squad?: Entry[]; captain?: number | null; vice?: number | null; message: string }
   | { type: "clear" }
   | { type: "clearFlash" };
 
@@ -322,6 +323,11 @@ export function makeReducer(byId: Map<number, Player>) {
 
       case "clear":
         return { ...state, squad: [], captain: null, vice: null, swapArm: null };
+
+      case "optimize":
+        return action.squad
+          ? { ...state, squad: action.squad, captain: action.captain ?? null, vice: action.vice ?? null, swapArm: null, flash: { where: "optimizeMsg", text: action.message } }
+          : { ...state, flash: { where: "optimizeMsg", text: action.message } };
 
       case "clearFlash":
         return { ...state, flash: null };

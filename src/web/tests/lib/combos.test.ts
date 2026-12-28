@@ -3,7 +3,7 @@ import { computeCombos, computeTransfers } from "@/lib/combos";
 import type { Player, Pos } from "@/lib/types";
 
 const player = (id: number, pos: Pos, club: string, price: number, meta: number): Player => ({
-  id, name: `P${id}`, team: club, club, pos, price, pts: 0, form: 0, own: 0, meta,
+  id, name: `P${id}`, team: club, club, pos, price, pts: 0, minutes: 0, form: 0, own: 0, meta,
   status: "a", chance: null, news: "", colour: "#000", last: [], next: [], pc: { dir: 0, net: "0", pct: 0 }, xp: [], opp: [],
 });
 

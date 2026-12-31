@@ -17,7 +17,7 @@ Plan and rationale: `.ai/plans/k8s-azure-deployment.md`. Target: `web`, `api` an
 
 - **Architecture.** Traefik (k3s) terminates TLS (cert-manager, Let's Encrypt) and routes to `web:3000`. `web` calls `api:8080` (ClusterIP only). The `api` pod runs an rclone init container and a 5-minute rclone sidecar that copy `predictions` from blob into an `emptyDir`. The `ml` CronJob (03:00 UTC) builds its data in an `emptyDir`, then uploads predictions to blob.
 - **State.** Only the prediction CSVs are state, kept in the blob container `predictions` (soft delete on). Everything else is rebuilt. Blob access uses the VM managed identity via IMDS; no keys in git. rclone copies keep file mtimes, which the API needs; do not upload with `az storage blob upload`.
-- **Images.** `ghcr.io/koushiksahu/yafpl-{api,web,ml}:<git sha>`, built by `.github/workflows/images.yml` on pushes to `master` that touch `src/**`. Packages must be public.
+- **Images.** `ghcr.io/koushiksahu/yafpl-{api,web,ml}:<git sha>` (and short 7-char SHA), built by `.github/workflows/ci.yml` on pushes to `master` that touch `src/**`. Packages must be public.
 
 ### Provision (Phase 2, by hand)
 
@@ -75,14 +75,14 @@ STORAGE_ACCOUNT=<storage-account> task k8s:seed
 
 ### Deploy
 
-Make the three GHCR packages public after the first CI push, then deploy a SHA:
+Production deploys run via `.github/workflows/cd.yml` (daily at `04:30 UTC` or on demand) using Azure OIDC and Azure VM Run Command on `yafpl-vm`. For a local deploy over an SSH tunnel:
 
 ```bash
 task k8s:deploy TAG=<sha>
 kubectl -n yafpl create job --from=cronjob/ml ml-manual   # optional: run the ML job once
 ```
 
-`k8s:deploy` runs `kustomize edit set image` in `deploy/k8s` (this changes `kustomization.yaml`; commit it if you want the tag in git) and then `kubectl apply -k deploy/k8s`. CI does not deploy: the cluster API is not public.
+`deploy/k8s/deploy.sh` renders a temporary kustomize copy with `TAG` (without modifying `deploy/k8s/kustomization.yaml`), waits if the daily `ml` CronJob is running, applies manifests, verifies `api` and `web` rollouts, and rolls back only deployments whose revision increased if a rollout fails.
 
 ### Teardown
 
@@ -109,3 +109,80 @@ To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk kee
 - Roughly 30 minutes a month: bump the pinned `INSTALL_K3S_VERSION` (re-run the install command on the VM, then `kubectl get nodes`), and bump cert-manager a few times a year.
 - Patch releases roughly monthly; one minor upgrade at least once a year. Do not skip minors.
 - OS security patches are automatic (`unattended-upgrades`); reboot by hand for kernel updates. A reboot takes the site down for 1-2 minutes.
+
+## CI/CD
+
+### Pull Requests and Publishing (`.github/workflows/ci.yml`)
+
+- Every PR to `master` runs path-filtered component checks (`api`, `web`, `ml`, `k8s`) in parallel, build-checks Docker images for changed services without pushing, and reports a single `ci` status check for branch protection.
+- Pushing new commits to a PR cancels in-progress runs for that PR.
+- Merges to `master` run CI and publish an atomic 3-image set (`yafpl-api`, `yafpl-web`, `yafpl-ml`) to GHCR tagged with both the full and 7-char short SHA. `master` publishes queue rather than cancel.
+
+### Daily and On-Demand Deployments (`.github/workflows/cd.yml`)
+
+- **Daily schedule:** Runs at `04:30 UTC` (`10:00 IST`, `04:30 GMT / 05:30 BST`, `05:30 CET / 06:30 CEST`), 90 minutes after the `03:00 UTC` ML CronJob, deploying the newest `master` commit with all 3 images in GHCR.
+- **On-demand deploy or rollback:**
+  ```bash
+  # Deploy latest published master release
+  gh workflow run cd.yml
+
+  # Deploy or roll back to a specific full or short SHA
+  gh workflow run cd.yml -f version=<sha>
+
+  # Roll back both images and Kubernetes manifests to an earlier ref
+  gh workflow run cd.yml -f version=<sha> -f manifest_ref=<ref>
+  ```
+- Before contacting Azure, `deploy/k8s/resolve-version.sh` resolves short SHAs to full SHAs and verifies all 3 images exist in GHCR.
+- Production deploys serialize (`deploy-production` concurrency group, no cancellation) and end with HTTPS `GET` smoke checks on `/` and `/players` expecting HTTP `200`.
+
+### One-Time Azure OIDC and GitHub Setup
+
+Provision a user-assigned Managed Identity with least-privilege VM Run Command access on `yafpl-vm` and bind it to the GitHub `production` environment (`master` branch only):
+
+```bash
+RG=yafpl LOC=centralindia IDENTITY=yafpl-github-cd
+SUB_ID=$(az account show --query id -o tsv)
+TENANT_ID=$(az account show --query tenantId -o tsv)
+VM_ID=$(az vm show -g $RG -n yafpl-vm --query id -o tsv)
+
+az identity create -g $RG -n $IDENTITY -l $LOC
+CLIENT_ID=$(az identity show -g $RG -n $IDENTITY --query clientId -o tsv)
+PRINCIPAL_ID=$(az identity show -g $RG -n $IDENTITY --query principalId -o tsv)
+
+az identity federated-credential create \
+  -g $RG --identity-name $IDENTITY --name github-production \
+  --issuer https://token.actions.githubusercontent.com \
+  --subject "repo:KoushikSahu/yaFPL:environment:production" \
+  --audience api://AzureADTokenExchange
+
+# Least-privilege custom role scoped only to yafpl-vm (runCommand + VM read)
+az role definition create --role-definition "{
+  \"Name\": \"yaFPL VM Run Command\",
+  \"Description\": \"Execute Azure VM Run Command on yafpl-vm for CD\",
+  \"Actions\": [
+    \"Microsoft.Compute/virtualMachines/read\",
+    \"Microsoft.Compute/virtualMachines/runCommand/action\"
+  ],
+  \"AssignableScopes\": [\"${VM_ID}\"]
+}"
+
+az role assignment create \
+  --assignee-object-id "$PRINCIPAL_ID" \
+  --assignee-principal-type ServicePrincipal \
+  --role "yaFPL VM Run Command" \
+  --scope "$VM_ID"
+```
+
+Configure the GitHub `production` environment (restricted to `master`), its OIDC variables, and `master` branch protection requiring the `ci` check:
+
+```bash
+gh api -X PUT repos/KoushikSahu/yaFPL/environments/production \
+  -F deployment_branch_policy[protected_branches]=false \
+  -F deployment_branch_policy[custom_branch_policies]=true
+gh api -X POST repos/KoushikSahu/yaFPL/environments/production/deployment-branch-policies \
+  -f name=master -f type=branch
+
+gh variable set AZURE_CLIENT_ID --env production --body "$CLIENT_ID"
+gh variable set AZURE_TENANT_ID --env production --body "$TENANT_ID"
+gh variable set AZURE_SUBSCRIPTION_ID --env production --body "$SUB_ID"
+```

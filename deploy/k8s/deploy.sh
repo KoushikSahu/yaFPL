@@ -31,7 +31,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 cp -r "$SCRIPT_DIR/." "$TMP_DIR/"
 
-sed -E -i "s|^([[:space:]]*newTag:[[:space:]]*).*|\1${TAG}|" "$TMP_DIR/kustomization.yaml"
+sed -E -i "s|^([[:space:]]*newTag:[[:space:]]*).*|\1\"${TAG}\"|" "$TMP_DIR/kustomization.yaml"
 
 if [[ "$RENDER_ONLY" -eq 1 ]]; then
   if command -v kustomize >/dev/null 2>&1; then

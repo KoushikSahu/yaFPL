@@ -135,54 +135,9 @@ To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk kee
 - Before contacting Azure, `deploy/k8s/resolve-version.sh` resolves short SHAs to full SHAs and verifies all 3 images exist in GHCR.
 - Production deploys serialize (`deploy-production` concurrency group, no cancellation) and end with HTTPS `GET` smoke checks on `/` and `/players` expecting HTTP `200`.
 
-### One-Time Azure OIDC and GitHub Setup
+### Auth and Deployment Wiring
 
-Provision a user-assigned Managed Identity with least-privilege VM Run Command access on `yafpl-vm` and bind it to the GitHub `production` environment (`master` branch only):
-
-```bash
-RG=yafpl LOC=centralindia IDENTITY=yafpl-github-cd
-SUB_ID=$(az account show --query id -o tsv)
-TENANT_ID=$(az account show --query tenantId -o tsv)
-VM_ID=$(az vm show -g $RG -n yafpl-vm --query id -o tsv)
-
-az identity create -g $RG -n $IDENTITY -l $LOC
-CLIENT_ID=$(az identity show -g $RG -n $IDENTITY --query clientId -o tsv)
-PRINCIPAL_ID=$(az identity show -g $RG -n $IDENTITY --query principalId -o tsv)
-
-az identity federated-credential create \
-  -g $RG --identity-name $IDENTITY --name github-production \
-  --issuer https://token.actions.githubusercontent.com \
-  --subject "repo:KoushikSahu/yaFPL:environment:production" \
-  --audience api://AzureADTokenExchange
-
-# Least-privilege custom role scoped only to yafpl-vm (runCommand + VM read)
-az role definition create --role-definition "{
-  \"Name\": \"yaFPL VM Run Command\",
-  \"Description\": \"Execute Azure VM Run Command on yafpl-vm for CD\",
-  \"Actions\": [
-    \"Microsoft.Compute/virtualMachines/read\",
-    \"Microsoft.Compute/virtualMachines/runCommand/action\"
-  ],
-  \"AssignableScopes\": [\"${VM_ID}\"]
-}"
-
-az role assignment create \
-  --assignee-object-id "$PRINCIPAL_ID" \
-  --assignee-principal-type ServicePrincipal \
-  --role "yaFPL VM Run Command" \
-  --scope "$VM_ID"
-```
-
-Configure the GitHub `production` environment (restricted to `master`), its OIDC variables, and `master` branch protection requiring the `ci` check:
-
-```bash
-gh api -X PUT repos/KoushikSahu/yaFPL/environments/production \
-  -F deployment_branch_policy[protected_branches]=false \
-  -F deployment_branch_policy[custom_branch_policies]=true
-gh api -X POST repos/KoushikSahu/yaFPL/environments/production/deployment-branch-policies \
-  -f name=master -f type=branch
-
-gh variable set AZURE_CLIENT_ID --env production --body "$CLIENT_ID"
-gh variable set AZURE_TENANT_ID --env production --body "$TENANT_ID"
-gh variable set AZURE_SUBSCRIPTION_ID --env production --body "$SUB_ID"
-```
+- **GitHub OIDC -> Azure:** `cd.yml` runs in the GitHub `production` environment (restricted to `master`) with `id-token: write`. GitHub mints an OIDC token with subject `repo:KoushikSahu/yaFPL:environment:production`, which Azure exchanges via federated credential `github-production` on user-assigned Managed Identity `yafpl-github-cd` (resource group `yafpl`).
+- **Environment variables:** The `production` environment stores non-secret identifiers `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; no static Azure credentials are stored in GitHub.
+- **Least-privilege VM access:** `yafpl-github-cd` holds custom role `yaFPL VM Run Command` (`Microsoft.Compute/virtualMachines/read` and `Microsoft.Compute/virtualMachines/runCommand/action`), scoped only to `yafpl-vm`.
+- **Branch protection:** `master` requires the `ci` status check to pass before merge.

@@ -10,20 +10,20 @@ ACCEPT_HEADER="application/vnd.oci.image.index.v1+json, application/vnd.docker.d
 
 declare -A TOKENS=()
 
-ghcr_token() {
+# GHCR requires a Bearer token on /v2/ even for public packages; /token returns an anonymous pull-only token.
+ensure_ghcr_token() {
   local img="$1"
   if [[ -z "${TOKENS[$img]:-}" ]]; then
     TOKENS[$img]="$(curl -fsSL "https://ghcr.io/token?scope=repository:${OWNER}/${img}:pull" | jq -r '.token')"
   fi
-  printf '%s' "${TOKENS[$img]}"
 }
 
 image_exists() {
   local img="$1" tag="$2"
-  local tok code
-  tok="$(ghcr_token "$img")"
+  local code
+  ensure_ghcr_token "$img"
   code="$(curl -sS -o /dev/null -w '%{http_code}' -I \
-    -H "Authorization: Bearer ${tok}" \
+    -H "Authorization: Bearer ${TOKENS[$img]}" \
     -H "Accept: ${ACCEPT_HEADER}" \
     "https://ghcr.io/v2/${OWNER}/${img}/manifests/${tag}")"
   [[ "$code" == "200" ]]
@@ -45,7 +45,8 @@ check_all_images() {
   return 0
 }
 
-resolve_sha() {
+# Images are tagged with git commit SHAs; expand short git SHAs to full 40-char commit SHAs.
+resolve_commit_sha() {
   local ref="$1"
   if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
     printf '%s' "${ref,,}"
@@ -71,7 +72,7 @@ if [[ -n "$VERSION" ]]; then
     echo "Invalid version '${VERSION}': expected a 7-40 character hex git SHA." >&2
     exit 1
   fi
-  if ! FULL_SHA="$(resolve_sha "$VERSION")"; then
+  if ! FULL_SHA="$(resolve_commit_sha "$VERSION")"; then
     echo "Unable to resolve commit '${VERSION}' in ${REPO}." >&2
     exit 1
   fi

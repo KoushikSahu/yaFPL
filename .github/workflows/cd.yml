@@ -1,0 +1,113 @@
+name: cd
+
+on:
+  schedule:
+    # 04:30 UTC daily (10:00 IST, 04:30 GMT / 05:30 BST, 05:30 CET / 06:30 CEST; 90m after 03:00 UTC ML CronJob)
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Full 40-char git commit SHA to deploy; leave empty for latest published master release"
+        required: false
+        default: ""
+        type: string
+      manifest_ref:
+        description: "Git ref for deploy/k8s manifests (defaults to master)"
+        required: false
+        default: "master"
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and verify release images
+        id: resolve
+        run: |
+          version="$(bash deploy/k8s/resolve-version.sh "${{ inputs.version }}")"
+          manifest_input="${{ inputs.manifest_ref }}"
+          if [[ -z "$manifest_input" ]]; then
+            manifest_input="master"
+          fi
+          manifest_sha="$(git rev-parse --verify "${manifest_input}^{commit}" 2>/dev/null || git rev-parse --verify "origin/${manifest_input}^{commit}")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "manifest_sha=${manifest_sha}" >> "$GITHUB_OUTPUT"
+          echo "Deploying image tag ${version} using manifests from ${manifest_sha}"
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy on yafpl-vm via Azure VM Run Command
+        env:
+          IMAGE_TAG: ${{ steps.resolve.outputs.version }}
+          MANIFEST_SHA: ${{ steps.resolve.outputs.manifest_sha }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          remote_script=$(cat <<'EOF'
+          set -euo pipefail
+          IMAGE_TAG="$1"
+          MANIFEST_SHA="$2"
+          WORKFLOW_SHA="$3"
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "$WORKDIR"' EXIT
+          curl -fsSL "https://github.com/KoushikSahu/yaFPL/archive/${MANIFEST_SHA}.tar.gz" \
+            | tar -xz --strip-components=1 -C "$WORKDIR" --wildcards '*/deploy/k8s/*'
+          if [[ ! -f "$WORKDIR/deploy/k8s/deploy.sh" ]]; then
+            curl -fsSL "https://raw.githubusercontent.com/KoushikSahu/yaFPL/${WORKFLOW_SHA}/deploy/k8s/deploy.sh" \
+              -o "$WORKDIR/deploy/k8s/deploy.sh"
+          fi
+          bash "$WORKDIR/deploy/k8s/deploy.sh" "$IMAGE_TAG"
+          EOF
+          )
+          output="$(az vm run-command invoke \
+            -g yafpl \
+            -n yafpl-vm \
+            --command-id RunShellScript \
+            --scripts "$remote_script" \
+            --parameters "$IMAGE_TAG" "$MANIFEST_SHA" "$WORKFLOW_SHA" \
+            --query 'value[0].message' -o tsv)"
+          echo "$output"
+          if ! grep -q "DEPLOY_OK:${IMAGE_TAG}" <<<"$output"; then
+            echo "Remote deploy did not confirm DEPLOY_OK:${IMAGE_TAG}" >&2
+            exit 1
+          fi
+
+      - name: HTTPS smoke checks
+        run: |
+          set -euo pipefail
+          BASE_URL="https://yafpl.centralindia.cloudapp.azure.com"
+          for path in "/" "/players"; do
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${BASE_URL}${path}" || echo "000")"
+              echo "GET ${BASE_URL}${path} -> HTTP ${code} (attempt ${attempt}/5)"
+              if [[ "$code" == "200" ]]; then
+                ok=1
+                break
+              fi
+              sleep 5
+            done
+            if [[ "$ok" -ne 1 ]]; then
+              echo "Smoke check failed for ${BASE_URL}${path}" >&2
+              exit 1
+            fi
+          done

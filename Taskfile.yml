@@ -100,13 +100,11 @@ tasks:
       - bun test
 
   k8s:deploy:
-    desc: Pin image tags to TAG (git SHA) and apply deploy/k8s to the cluster
+    desc: Deploy TAG (git SHA) to the cluster with ML contention guard and targeted rollback
     requires:
       vars: [TAG]
-    dir: "{{.K8S_DIR}}"
     cmds:
-      - kustomize edit set image {{.GHCR}}/yafpl-api:{{.TAG}} {{.GHCR}}/yafpl-web:{{.TAG}} {{.GHCR}}/yafpl-ml:{{.TAG}}
-      - kubectl apply -k .
+      - bash {{.K8S_DIR}}/deploy.sh {{.TAG}}
 
   k8s:seed:
     desc: One-time upload of local predictions to blob (keeps mtimes); needs STORAGE_ACCOUNT and az login

@@ -137,7 +137,7 @@ To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk kee
 
 ### Auth and Deployment Wiring
 
-- **GitHub OIDC -> Azure:** `cd.yml` runs in the GitHub `production` environment (restricted to `master`) with `id-token: write`. GitHub mints an OIDC token with subject `repo:KoushikSahu/yaFPL:environment:production`, which Azure exchanges via federated credential `github-production` on user-assigned Managed Identity `yafpl-github-cd` (resource group `yafpl`).
+- **GitHub OIDC -> Azure:** `cd.yml` runs in the GitHub `production` environment (restricted to `master`) with `id-token: write`. GitHub mints an OIDC token with subject `repo:KoushikSahu@39738439/yaFPL@928500038:environment:production`, which Azure exchanges via federated credential `github-production` on user-assigned Managed Identity `yafpl-github-cd` (resource group `yafpl`).
 - **Environment variables:** The `production` environment stores non-secret identifiers `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; no static Azure credentials are stored in GitHub.
 - **Least-privilege VM access:** `yafpl-github-cd` holds custom role `yaFPL VM Run Command` (`Microsoft.Compute/virtualMachines/read` and `Microsoft.Compute/virtualMachines/runCommand/action`), scoped only to `yafpl-vm`.
 - **Branch protection:** `master` requires the `ci` status check to pass before merge.

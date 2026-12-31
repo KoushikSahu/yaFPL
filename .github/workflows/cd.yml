@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           remote_script=$(cat <<'EOF'
-          set -euo pipefail
+          set -eu
           IMAGE_TAG="$1"
           MANIFEST_SHA="$2"
           WORKFLOW_SHA="$3"
@@ -71,7 +71,7 @@ jobs:
           trap 'rm -rf "$WORKDIR"' EXIT
           curl -fsSL "https://github.com/KoushikSahu/yaFPL/archive/${MANIFEST_SHA}.tar.gz" \
             | tar -xz --strip-components=1 -C "$WORKDIR" --wildcards '*/deploy/k8s/*'
-          if [[ ! -f "$WORKDIR/deploy/k8s/deploy.sh" ]]; then
+          if [ ! -f "$WORKDIR/deploy/k8s/deploy.sh" ]; then
             curl -fsSL "https://raw.githubusercontent.com/KoushikSahu/yaFPL/${WORKFLOW_SHA}/deploy/k8s/deploy.sh" \
               -o "$WORKDIR/deploy/k8s/deploy.sh"
           fi

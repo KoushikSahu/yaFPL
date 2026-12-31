@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Commit SHA (full or short) to deploy; leave empty for latest published master release"
+        description: "Full 40-char git commit SHA to deploy; leave empty for latest published master release"
         required: false
         default: ""
         type: string

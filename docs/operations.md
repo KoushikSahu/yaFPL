@@ -116,7 +116,7 @@ To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk kee
 
 - Every PR to `master` runs path-filtered component checks (`api`, `web`, `ml`, `k8s`) in parallel, build-checks Docker images for changed services without pushing, and reports a single `ci` status check for branch protection.
 - Pushing new commits to a PR cancels in-progress runs for that PR.
-- Merges to `master` run CI and publish an atomic 3-image set (`yafpl-api`, `yafpl-web`, `yafpl-ml`) to GHCR tagged with both the full and 7-char short SHA. `master` publishes queue rather than cancel.
+- Merges to `master` run CI and publish an atomic 3-image set (`yafpl-api`, `yafpl-web`, `yafpl-ml`) to GHCR tagged with the full 40-char git commit SHA. `master` publishes queue rather than cancel.
 
 ### Daily and On-Demand Deployments (`.github/workflows/cd.yml`)
 
@@ -126,13 +126,13 @@ To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk kee
   # Deploy latest published master release
   gh workflow run cd.yml
 
-  # Deploy or roll back to a specific full or short SHA
+  # Deploy or roll back to a specific full 40-char commit SHA
   gh workflow run cd.yml -f version=<sha>
 
   # Roll back both images and Kubernetes manifests to an earlier ref
   gh workflow run cd.yml -f version=<sha> -f manifest_ref=<ref>
   ```
-- Before contacting Azure, `deploy/k8s/resolve-version.sh` resolves short SHAs to full SHAs and verifies all 3 images exist in GHCR.
+- Before contacting Azure, `deploy/k8s/resolve-version.sh` validates the 40-char commit SHA (or picks the newest published `master` commit) and verifies all 3 images exist in GHCR.
 - Production deploys serialize (`deploy-production` concurrency group, no cancellation) and end with HTTPS `GET` smoke checks on `/` and `/players` expecting HTTP `200`.
 
 ### Auth and Deployment Wiring

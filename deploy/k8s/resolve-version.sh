@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${REPO:-KoushikSahu/yaFPL}"
 OWNER="${OWNER:-koushiksahu}"
 MASTER_REF="${MASTER_REF:-HEAD}"
 MAX_COMMITS="${MAX_COMMITS:-30}"
@@ -45,37 +44,14 @@ check_all_images() {
   return 0
 }
 
-# Images are tagged with git commit SHAs; expand short git SHAs to full 40-char commit SHAs.
-resolve_commit_sha() {
-  local ref="$1"
-  if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
-    printf '%s' "${ref,,}"
-    return 0
-  fi
-  local sha=""
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    sha="$(git rev-parse --verify "${ref}^{commit}" 2>/dev/null || true)"
-  fi
-  if [[ -z "$sha" ]]; then
-    sha="$(curl -fsSL "https://api.github.com/repos/${REPO}/commits/${ref}" 2>/dev/null | jq -r '.sha // empty' || true)"
-  fi
-  if [[ -z "$sha" || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-    return 1
-  fi
-  printf '%s' "$sha"
-}
-
 VERSION="${1:-}"
 
 if [[ -n "$VERSION" ]]; then
-  if [[ ! "$VERSION" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-    echo "Invalid version '${VERSION}': expected a 7-40 character hex git SHA." >&2
+  if [[ ! "$VERSION" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    echo "Invalid version '${VERSION}': expected a full 40-character hex git commit SHA." >&2
     exit 1
   fi
-  if ! FULL_SHA="$(resolve_commit_sha "$VERSION")"; then
-    echo "Unable to resolve commit '${VERSION}' in ${REPO}." >&2
-    exit 1
-  fi
+  FULL_SHA="${VERSION,,}"
   if ! check_all_images "$FULL_SHA"; then
     echo "Version ${FULL_SHA} is missing GHCR image(s): ${MISSING_IMAGES}" >&2
     exit 1

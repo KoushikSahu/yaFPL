@@ -80,7 +80,12 @@ function starterIssue(rows: Row[], p: Player): string | null {
   return null;
 }
 
+const BENCH_GKP_MSG = "The bench keeper always stays first.";
+
 function swapIssue(rows: Row[], a: Row, b: Row): string | null {
+  if (a.role === "B" && b.role === "B") {
+    return a.p.pos === "GKP" || b.p.pos === "GKP" ? BENCH_GKP_MSG : null;
+  }
   const [out, inc] = a.role === "S" ? [a.p, b.p] : [b.p, a.p];
   const xi = [...starters(rows).map((r) => r.p).filter((q) => q.id !== out.id), inc];
   if (countPos(xi, "GKP") !== countPos(starters(rows).map((r) => r.p), "GKP")) {
@@ -121,7 +126,7 @@ export function dropIssue(rows: Row[], p: Player, to: Role, withId?: number, bud
   const cur = rows.find((r) => r.p.id === p.id);
   const other = dropTarget(rows, p, to, withId);
   if (cur) {
-    if (cur.role === to) return other && (cur.p.pos === "GKP" || other.p.pos === "GKP") ? "The bench keeper always stays first." : null;
+    if (cur.role === to) return other && (cur.p.pos === "GKP" || other.p.pos === "GKP") ? BENCH_GKP_MSG : null;
     if (other) return swapIssue(rows, cur, other);
     if (to === "B") {
       if (starters(rows).length === MAX_XI) return "The XI must stay at 11 — drop onto a bench player to swap.";
@@ -248,7 +253,7 @@ export function makeReducer(byId: Map<number, Player>) {
         const armed = rows.find((r) => r.p.id === state.swapArm);
         const clicked = rows.find((r) => r.p.id === action.id);
         const base = { ...state, swapArm: null };
-        if (!armed || !clicked || armed.role === clicked.role) return base;
+        if (!armed || !clicked || (armed.role === "S" && clicked.role === "S")) return base;
         const issue = swapIssue(rows, armed, clicked);
         if (issue) return { ...base, flash: { where: "pitchMsg", text: issue } };
         const swapped = swapRoles(rows, armed, clicked);

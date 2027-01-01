@@ -75,6 +75,57 @@ describe("drop reducer", () => {
   });
 });
 
+describe("swap reducer", () => {
+  test("swapping two outfield bench players reorders them on the bench", () => {
+    const xi = xi11();
+    const [bgk, d1, m1, f1] = [mk("GKP"), mk("DEF"), mk("MID"), mk("FWD")];
+    const all = [...xi, bgk, d1, m1, f1];
+    const reduce = makeReducer(new Map(all.map((p) => [p.id, p])));
+    const init = {
+      ...initialState(1),
+      squad: [...xi.map((p) => ({ id: p.id, role: "S" as const })), ...[bgk, d1, m1, f1].map((p) => ({ id: p.id, role: "B" as const }))],
+      captain: xi[1].id,
+      vice: xi[2].id,
+    };
+    let s = reduce(init, { type: "swap", id: d1.id });
+    expect(s.swapArm).toBe(d1.id);
+    s = reduce(s, { type: "swap", id: f1.id });
+    expect(s.swapArm).toBeNull();
+    expect(s.flash).toBeNull();
+    expect(s.squad.filter((e) => e.role === "B").map((e) => e.id)).toEqual([bgk.id, f1.id, m1.id, d1.id]);
+    expect(s.captain).toBe(xi[1].id);
+    expect(s.vice).toBe(xi[2].id);
+  });
+
+  test("swapping an outfield bench player with the bench keeper is blocked in either direction", () => {
+    const [bgk, d1, m1] = [mk("GKP"), mk("DEF"), mk("MID")];
+    const reduce = makeReducer(new Map([bgk, d1, m1].map((p) => [p.id, p])));
+    const init = { ...initialState(1), squad: [bgk, d1, m1].map((p) => ({ id: p.id, role: "B" as const })) };
+
+    let s = reduce(reduce(init, { type: "swap", id: d1.id }), { type: "swap", id: bgk.id });
+    expect(s.swapArm).toBeNull();
+    expect(s.flash?.where).toBe("pitchMsg");
+    expect(s.flash?.text).toMatch(/keeper/);
+    expect(s.squad.map((e) => e.id)).toEqual([bgk.id, d1.id, m1.id]);
+
+    s = reduce(reduce(init, { type: "swap", id: bgk.id }), { type: "swap", id: d1.id });
+    expect(s.swapArm).toBeNull();
+    expect(s.flash?.where).toBe("pitchMsg");
+    expect(s.flash?.text).toMatch(/keeper/);
+    expect(s.squad.map((e) => e.id)).toEqual([bgk.id, d1.id, m1.id]);
+  });
+
+  test("swapping two starters is a no-op that clears swapArm", () => {
+    const xi = xi11();
+    const reduce = makeReducer(new Map(xi.map((p) => [p.id, p])));
+    const init = { ...initialState(1), squad: xi.map((p) => ({ id: p.id, role: "S" as const })) };
+    const s = reduce(reduce(init, { type: "swap", id: xi[1].id }), { type: "swap", id: xi[2].id });
+    expect(s.swapArm).toBeNull();
+    expect(s.flash).toBeNull();
+    expect(s.squad).toEqual(init.squad);
+  });
+});
+
 describe("add reducer", () => {
   test("a starter that would leave the XI unable to meet its minimums goes to the bench", () => {
     const players = [mk("GKP", 4), ...[1, 2, 3, 4, 5].map(() => mk("MID", 4)), ...[1, 2, 3].map(() => mk("FWD", 4)), ...[1, 2, 3, 4, 5].map(() => mk("DEF", 4)), mk("GKP", 4)];

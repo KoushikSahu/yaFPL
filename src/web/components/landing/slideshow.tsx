@@ -5,19 +5,19 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const SLIDES = [
   {
-    text: "Democratizing Fantasy Premier League data for novices and pros. Make smarter decisions every gameweek.",
-    cta: "Explore",
+    text: "Open-source xP models with nothing hidden — inspect gameweek MAE, RMSE, bias, and predicted vs. actual points.",
+    cta: "View Metrics",
+    href: "/stats",
+  },
+  {
+    text: "Compare every Premier League player with the yaFPL Meta rating — weighted expected points over the next five gameweeks.",
+    cta: "Explore Players",
     href: "/players",
   },
   {
     text: "Player Stats, Points Prediction, and Smart Suggestions — all surfaced in one clean dashboard built for quick decisions.",
     cta: "See Features",
     href: "/my-team",
-  },
-  {
-    text: "Team analysis, price change alerts, and expected points for every upcoming match — stay ahead of every gameweek twist.",
-    cta: "Learn More",
-    href: "/players",
   },
 ];
 

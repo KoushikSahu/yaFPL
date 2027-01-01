@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandLogo } from "@/components/nav/BrandLogo";
 import { LINKS } from "@/components/nav/links";
 import { MobileNav } from "@/components/nav/MobileNav";
 import { Slideshow } from "@/components/landing/slideshow";
@@ -66,7 +67,10 @@ export default async function LandingPage() {
 
       <div className="relative z-[2] flex h-full flex-col px-[60px] pt-9 pb-10 max-[599px]:px-7 max-[599px]:pt-6 max-[599px]:pb-7">
         <nav className="relative z-[100] mb-auto flex items-center justify-between">
-          <div className="font-display text-[24px] font-bold tracking-[-0.01em] text-fg">yaFPL</div>
+          <div className="inline-flex items-center gap-2.5 font-display text-[24px] font-bold tracking-[-0.01em] text-fg">
+            <BrandLogo size={36} />
+            <span>yaFPL</span>
+          </div>
           <div className="landing-pill hidden items-center min-[860px]:flex">
             {LINKS.map(({ href, label }) => (
               <Link key={href} href={href} className={href === "/" ? `${LINK} ${ACTIVE}` : LINK}>

@@ -50,12 +50,13 @@ export const Pitch = memo(function Pitch({ rows, gi, state, drag, dispatch, setD
   };
   const armedRow = rows.find((r) => r.p.id === state.swapArm) ?? null;
 
-  const card = (p: Player) => (
+  const card = (p: Player, benchSlot = false) => (
     <Slot
       key={p.id}
       p={p}
       captain={state.captain === p.id}
       vice={state.vice === p.id}
+      bench={benchSlot}
       armed={state.swapArm === p.id}
       xp={xpAt(p, gi)}
       opp={oppAt(p, gi)}
@@ -71,7 +72,7 @@ export const Pitch = memo(function Pitch({ rows, gi, state, drag, dispatch, setD
     const ps = xi.filter((p) => p.pos === pos).sort((a, b) => b.meta - a.meta);
     return (
       <div key={pos} className={ROW}>
-        {ps.map(card)}
+        {ps.map((p) => card(p))}
         {empties(slots[pos] - ps.length, pos)}
       </div>
     );
@@ -136,7 +137,7 @@ export const Pitch = memo(function Pitch({ rows, gi, state, drag, dispatch, setD
         </div>
         {armedRow && (
           <div className="relative z-[1] mb-2 flex flex-none items-center justify-between gap-3 rounded-xl bg-[#ffd54a] px-3 py-2 text-xs font-semibold text-[#111]">
-            <span>{`Swapping ${armedRow.p.name} — tap a ${armedRow.role === "S" ? "bench" : "starting"} player`}</span>
+            <span>{`Swapping ${armedRow.p.name} — tap a ${armedRow.role === "S" ? "bench" : armedRow.p.pos === "GKP" ? "starting" : "starting or bench"} player`}</span>
             <button type="button" onClick={() => dispatch({ type: "swap", id: armedRow.p.id })} className={`cursor-pointer rounded-full border border-[#111] px-3 py-1 ${FOCUS}`}>
               Cancel
             </button>
@@ -148,7 +149,7 @@ export const Pitch = memo(function Pitch({ rows, gi, state, drag, dispatch, setD
         </div>
         <div className={`${ROW} mt-1 !mb-0 rounded-xl border border-white/25 bg-black/[0.22] px-3 py-2 transition-colors max-[599px]:flex-wrap max-[1020px]:px-1.5 max-[1020px]:py-1.5 ${zoneCls("B")}`} {...zone("B")}>
           <span className="self-center text-[11px] font-semibold tracking-[0.08em] text-white/85 uppercase max-[599px]:basis-full">{`Bench ${bench.length}/4`}</span>
-          {bench.map(card)}
+          {bench.map((p) => card(p, true))}
           {empties(4 - bench.length, "Bench")}
         </div>
       </div>

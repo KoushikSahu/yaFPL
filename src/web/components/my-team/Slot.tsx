@@ -11,6 +11,7 @@ type Props = {
   captain: boolean;
   vice: boolean;
   armed: boolean;
+  bench?: boolean;
   xp: number;
   opp: string;
   selGw: number;
@@ -19,8 +20,9 @@ type Props = {
   onTap: () => void;
 };
 
-export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDragId, onTap }: Props) {
+export function Slot({ p, captain, vice, armed, bench = false, xp, opp, selGw, dispatch, setDragId, onTap }: Props) {
   const f = fitnessOf(p);
+  const benchOutfield = bench && p.pos !== "GKP";
   return (
     <div
       data-pid={p.id}
@@ -94,8 +96,8 @@ export function Slot({ p, captain, vice, armed, xp, opp, selGw, dispatch, setDra
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); dispatch({ type: "swap", id: p.id }); }}
-        aria-label={`Swap ${p.name} between starters and bench`}
-        title="Swap starter / bench"
+        aria-label={benchOutfield ? `Swap ${p.name} with a starter or another bench player` : `Swap ${p.name} between starters and bench`}
+        title={benchOutfield ? "Swap starter / reorder bench" : "Swap starter / bench"}
         className={`absolute -right-2 -bottom-2 h-[22px] w-[22px] rounded-full border border-[#111] bg-white text-[11px] leading-none font-bold text-[#111] max-[1020px]:hidden ${FOCUS}`}
       >
         ⇄

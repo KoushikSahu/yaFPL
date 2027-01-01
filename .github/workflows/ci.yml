@@ -84,6 +84,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run lint
+          bunx next typegen
           bunx tsc --noEmit
           bun test
           bun run build

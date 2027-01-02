@@ -4,7 +4,7 @@ export type Combo = { picks: Player[]; cost: number; meta: number };
 
 const POOL = 14;
 const TOP = 5;
-const MAX_SLOTS_FOR_SEARCH = 6;
+export const MAX_SLOTS_FOR_SEARCH = 6;
 const EPS = 1e-9;
 
 // Best affordable sets of players for the empty slots `need`, each slot one position.
@@ -63,6 +63,24 @@ export function computeCombos(players: Player[], squad: Player[], need: Pos[], b
   };
   dfs(0, 0, 0, 0);
   return top;
+}
+
+export type CombosBadge = { label: string; tone: "ready" | "muted" };
+
+export function combosBadge(
+  needCount: number,
+  combosCount: number,
+  transfersCount: number,
+): CombosBadge | null {
+  if (needCount === 0) {
+    return transfersCount > 0
+      ? { label: `${transfersCount} swap${transfersCount === 1 ? "" : "s"}`, tone: "ready" }
+      : null;
+  }
+  if (needCount <= MAX_SLOTS_FOR_SEARCH) {
+    return combosCount > 0 ? { label: String(combosCount), tone: "ready" } : null;
+  }
+  return combosCount > 0 ? { label: "Picks", tone: "muted" } : null;
 }
 
 export type Transfer = { out: Player; in: Player; gain: number };

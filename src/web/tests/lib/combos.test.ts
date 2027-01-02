@@ -1,10 +1,31 @@
 import { describe, expect, test } from "bun:test";
-import { computeCombos, computeTransfers } from "@/lib/combos";
+import { MAX_SLOTS_FOR_SEARCH, combosBadge, computeCombos, computeTransfers } from "@/lib/combos";
 import type { Player, Pos } from "@/lib/types";
 
 const player = (id: number, pos: Pos, club: string, price: number, meta: number): Player => ({
   id, name: `P${id}`, team: club, club, pos, price, pts: 0, minutes: 0, form: 0, own: 0, meta,
   status: "a", chance: null, news: "", colour: "#000", last: [], next: [], pc: { dir: 0, net: "0", pct: 0 }, xp: [], opp: [],
+});
+
+describe("combosBadge", () => {
+  test("full squad: transfer counts with singular and plural labels", () => {
+    expect(combosBadge(0, 0, 0)).toBeNull();
+    expect(combosBadge(0, 0, 1)).toEqual({ label: "1 swap", tone: "ready" });
+    expect(combosBadge(0, 0, 3)).toEqual({ label: "3 swaps", tone: "ready" });
+  });
+
+  test("1..MAX_SLOTS_FOR_SEARCH empty slots: numeric combo count or null", () => {
+    for (let needCount = 1; needCount <= MAX_SLOTS_FOR_SEARCH; needCount++) {
+      expect(combosBadge(needCount, 2, 0)).toEqual({ label: "2", tone: "ready" });
+      expect(combosBadge(needCount, 0, 0)).toBeNull();
+    }
+  });
+
+  test("more than MAX_SLOTS_FOR_SEARCH empty slots: Picks badge or null", () => {
+    const needCount = MAX_SLOTS_FOR_SEARCH + 1;
+    expect(combosBadge(needCount, 4, 0)).toEqual({ label: "Picks", tone: "muted" });
+    expect(combosBadge(needCount, 0, 0)).toBeNull();
+  });
 });
 
 describe("computeCombos", () => {

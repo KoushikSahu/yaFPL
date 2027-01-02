@@ -22,9 +22,10 @@ type Props = {
   dispatch: Dispatch<Action>;
   replacing: Player | null;
   onDone: () => void;
+  mobileHidden?: boolean;
 };
 
-export const Picker = memo(function Picker({ setDragId, players, rows, left, budget, gi, selGw, available, flash, dispatch, replacing, onDone }: Props) {
+export const Picker = memo(function Picker({ setDragId, players, rows, left, budget, gi, selGw, available, flash, dispatch, replacing, onDone, mobileHidden }: Props) {
   const [pos, setPos] = useState<Pos | "ALL">("ALL");
   const posF = replacing ? replacing.pos : pos;
   const [query, setQuery] = useState("");
@@ -53,7 +54,7 @@ export const Picker = memo(function Picker({ setDragId, players, rows, left, bud
   };
 
   return (
-    <section id="picker" className="flex min-h-0 flex-1 flex-col scroll-mt-20 rounded-2xl border border-border bg-white p-3.5 max-[1020px]:h-[75dvh]">
+    <section id="picker" className={`flex min-h-0 flex-1 flex-col scroll-mt-20 rounded-2xl border border-border bg-white p-3.5 max-[1020px]:h-[75dvh] ${mobileHidden ? "max-[1020px]:hidden" : ""}`}>
       {replacing && (
         <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-[#ffd54a] px-3 py-2 text-xs font-semibold text-[#111]">
           <span>{`Replacing ${replacing.name} — pick a ${replacing.pos}`}</span>

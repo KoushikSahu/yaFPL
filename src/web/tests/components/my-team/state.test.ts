@@ -140,6 +140,119 @@ describe("add reducer", () => {
   });
 });
 
+describe("comboMsg add reducer", () => {
+  const withSquad = (...ps: Player[]) => ({
+    ...initialState(1),
+    squad: ps.map((p) => ({ id: p.id, role: "S" as const })),
+  });
+
+  test("reports remaining slots while above the unlock threshold", () => {
+    const squad = [mk("GKP"), mk("DEF"), mk("DEF"), mk("DEF"), mk("MID"), mk("MID"), mk("FWD")];
+    const incoming = mk("MID");
+    const reduce = makeReducer(new Map([...squad, incoming].map((p) => [p.id, p])));
+    const s = reduce(withSquad(...squad), { type: "add", id: incoming.id, where: "comboMsg" });
+    expect(s.squad).toHaveLength(8);
+    expect(s.flash).toEqual({ where: "comboMsg", tone: "info", text: `Added ${incoming.name} — 7 slots left.` });
+  });
+
+  test("announces full combinations at 6 remaining slots and completion at 0", () => {
+    const eight = [mk("GKP"), mk("DEF"), mk("DEF"), mk("DEF"), mk("MID"), mk("MID"), mk("FWD"), mk("FWD")];
+    const ninth = mk("MID");
+    let reduce = makeReducer(new Map([...eight, ninth].map((p) => [p.id, p])));
+    let s = reduce(withSquad(...eight), { type: "add", id: ninth.id, where: "comboMsg" });
+    expect(s.squad).toHaveLength(9);
+    expect(s.flash).toEqual({ where: "comboMsg", tone: "info", text: `Added ${ninth.name} — full combinations unlocked.` });
+
+    const fourteen = [...xi11(), mk("GKP"), mk("DEF"), mk("FWD")]; // 14 players
+    const last = mk("MID");
+    reduce = makeReducer(new Map([...fourteen, last].map((p) => [p.id, p])));
+    s = reduce(withSquad(...fourteen), { type: "add", id: last.id, where: "comboMsg" });
+    expect(s.squad).toHaveLength(15);
+    expect(s.flash).toEqual({ where: "comboMsg", tone: "info", text: `Added ${last.name} — squad complete.` });
+  });
+
+  test("comboMsg add errors carry error tone while pickMsg success leaves flash untouched", () => {
+    const ok = mk("MID");
+    const reduce = makeReducer(new Map([[ok.id, ok]]));
+    const added = reduce(initialState(1), { type: "add", id: ok.id, where: "pickMsg" });
+    expect(added.flash).toBeNull();
+    expect(added.squad).toEqual([{ id: ok.id, role: "S" }]);
+
+    const [g1, g2, g3] = [mk("GKP"), mk("GKP"), mk("GKP")];
+    const blocked = makeReducer(new Map([g1, g2, g3].map((p) => [p.id, p])))(
+      withSquad(g1, g2),
+      { type: "add", id: g3.id, where: "comboMsg" },
+    );
+    expect(blocked.flash?.where).toBe("comboMsg");
+    expect(blocked.flash?.tone).toBe("error");
+  });
+});
+
+describe("applyCombo reducer", () => {
+  test("success sets pitchMsg info flash and clears swapArm", () => {
+    const [a, b, armed] = [mk("MID"), mk("FWD"), mk("DEF")];
+    const reduce = makeReducer(new Map([a, b, armed].map((p) => [p.id, p])));
+    const init = { ...initialState(1), squad: [{ id: armed.id, role: "S" as const }], swapArm: armed.id };
+    const s = reduce(init, { type: "applyCombo", ids: [a.id, b.id] });
+    expect(s.swapArm).toBeNull();
+    expect(s.flash).toEqual({ where: "pitchMsg", tone: "info", text: "Applied combo — added 2 players." });
+    expect(s.squad.map((e) => e.id)).toEqual([armed.id, a.id, b.id]);
+  });
+
+  test("blocked picks set comboMsg error flash and clear swapArm", () => {
+    const full = [...xi11(), mk("GKP"), mk("DEF"), mk("MID"), mk("FWD")]; // 15 players, quota filled
+    const [p1, p2] = [mk("MID"), mk("FWD")];
+    const reduce = makeReducer(new Map([...full, p1, p2].map((p) => [p.id, p])));
+    const init = {
+      ...initialState(1),
+      squad: full.map((p) => ({ id: p.id, role: "S" as const })),
+      swapArm: full[0].id,
+    };
+
+    let s = reduce(init, { type: "applyCombo", ids: [p1.id, p2.id] });
+    expect(s.swapArm).toBeNull();
+    expect(s.flash).toEqual({ where: "comboMsg", tone: "error", text: "2 picks blocked by the count rules." });
+    expect(s.squad).toHaveLength(15);
+
+    s = reduce(init, { type: "applyCombo", ids: [p1.id] });
+    expect(s.flash).toEqual({ where: "comboMsg", tone: "error", text: "1 pick blocked by the count rules." });
+  });
+});
+
+describe("transfer reducer", () => {
+  test("sets pitchMsg info flash, clears swapArm, and inherits leadership", () => {
+    const [out, keep, incoming] = [mk("MID"), mk("FWD"), mk("MID")];
+    const reduce = makeReducer(new Map([out, keep, incoming].map((p) => [p.id, p])));
+    const init = {
+      ...initialState(1),
+      squad: [{ id: out.id, role: "S" as const }, { id: keep.id, role: "S" as const }],
+      captain: out.id,
+      vice: keep.id,
+      swapArm: out.id,
+    };
+    const s = reduce(init, { type: "transfer", out: out.id, in: incoming.id });
+    expect(s.squad).toEqual([{ id: incoming.id, role: "S" }, { id: keep.id, role: "S" }]);
+    expect(s.captain).toBe(incoming.id);
+    expect(s.vice).toBe(keep.id);
+    expect(s.swapArm).toBeNull();
+    expect(s.flash).toEqual({ where: "pitchMsg", tone: "info", text: `Transferred ${out.name} → ${incoming.name}.` });
+  });
+
+  test("vice-captaincy transfers to the incoming player", () => {
+    const [out, keep, incoming] = [mk("DEF"), mk("FWD"), mk("DEF")];
+    const reduce = makeReducer(new Map([out, keep, incoming].map((p) => [p.id, p])));
+    const init = {
+      ...initialState(1),
+      squad: [{ id: out.id, role: "S" as const }, { id: keep.id, role: "S" as const }],
+      captain: keep.id,
+      vice: out.id,
+    };
+    const s = reduce(init, { type: "transfer", out: out.id, in: incoming.id });
+    expect(s.captain).toBe(keep.id);
+    expect(s.vice).toBe(incoming.id);
+  });
+});
+
 describe("restore", () => {
   const stored = (o: unknown) => {
     (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === STORAGE_KEY ? JSON.stringify(o) : null) };

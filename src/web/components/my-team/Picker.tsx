@@ -69,7 +69,7 @@ export const Picker = memo(function Picker({ setDragId, players, rows, left, bud
       </h2>
       <input
         type="search"
-        placeholder="Search picker…"
+        placeholder="Search players…"
         autoComplete="off"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -100,7 +100,7 @@ export const Picker = memo(function Picker({ setDragId, players, rows, left, bud
       </div>
       {pickMsg && <p className="mb-2.5 text-xs font-semibold text-[#a33b3b]">{pickMsg}</p>}
       {!available ? (
-        <p className={NOTE}>Player data unavailable — start the API with task api:run, then reload.</p>
+        <p className={NOTE}>Player data unavailable. Try again in a moment.</p>
       ) : list.length === 0 ? (
         <p className={NOTE}>No players match.</p>
       ) : (

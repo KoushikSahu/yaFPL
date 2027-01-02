@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Header } from "@/components/nav/Header";
+import { DisclaimerFooter } from "@/components/DisclaimerFooter";
 import { combosBadge, computeCombos, computeTransfers } from "@/lib/combos";
 import type { Bundle } from "@/lib/types";
 import { Budget } from "./Budget";
@@ -255,6 +256,8 @@ export function MyTeam({ data }: { data: Bundle | null }) {
           </aside>
         </div>
       </main>
+
+      <DisclaimerFooter />
 
       {sheetRow && (
         <PlayerSheet

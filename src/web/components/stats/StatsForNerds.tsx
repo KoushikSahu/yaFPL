@@ -4,6 +4,7 @@ import { memo, useDeferredValue, useId, useMemo, useState } from "react";
 import { buildChart, linePath } from "@/lib/chart";
 import type { StatPlayer, Stats, Week } from "@/lib/types";
 import { Header } from "@/components/nav/Header";
+import { DisclaimerFooter } from "@/components/DisclaimerFooter";
 import { SearchIcon } from "@/components/SearchIcon";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
@@ -236,6 +237,7 @@ export function StatsForNerds({ data }: { data: Stats | null }) {
           </>
         )}
       </main>
+      <DisclaimerFooter />
     </div>
   );
 }

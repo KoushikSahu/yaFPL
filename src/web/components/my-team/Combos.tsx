@@ -1,5 +1,5 @@
 import { memo, type Dispatch } from "react";
-import type { Combo, Transfer } from "@/lib/combos";
+import { MAX_SLOTS_FOR_SEARCH, type Combo, type Transfer } from "@/lib/combos";
 import { POSITIONS, type Pos } from "@/lib/types";
 import { FOCUS } from "./Slot";
 import type { Action, Flash } from "./state";
@@ -14,9 +14,12 @@ type Props = {
   budget: number;
   flash: Flash | null;
   dispatch: Dispatch<Action>;
+  mobileHidden?: boolean;
+  onApplyCombo: (ids: number[]) => void;
+  onApplyTransfer: (out: number, incoming: number) => void;
 };
 
-function TransferList({ transfers, dispatch }: { transfers: Transfer[]; dispatch: Dispatch<Action> }) {
+function TransferList({ transfers, onApplyTransfer }: { transfers: Transfer[]; onApplyTransfer: (out: number, incoming: number) => void }) {
   if (transfers.length === 0) return <p className={NOTE}>Squad complete and no affordable transfer raises Meta.</p>;
   return (
     <>
@@ -29,7 +32,7 @@ function TransferList({ transfers, dispatch }: { transfers: Transfer[]; dispatch
           <div className="mb-2.5 text-[13px] text-muted">{`${t.in.pos} · £${t.out.price.toFixed(1)}m → £${t.in.price.toFixed(1)}m`}</div>
           <button
             type="button"
-            onClick={() => dispatch({ type: "transfer", out: t.out.id, in: t.in.id })}
+            onClick={() => onApplyTransfer(t.out.id, t.in.id)}
             className={`min-h-[42px] w-full cursor-pointer rounded-[10px] border border-[#111] bg-[#111] px-2.5 py-2.5 text-[13px] font-semibold text-white hover:bg-black ${FOCUS}`}
           >
             Apply transfer
@@ -66,7 +69,7 @@ function SinglesList({ need, combos, budget, dispatch }: { need: Pos[]; combos: 
   );
 }
 
-function ComboList({ combos, dispatch }: { combos: Combo[]; dispatch: Dispatch<Action> }) {
+function ComboList({ combos, onApplyCombo }: { combos: Combo[]; onApplyCombo: (ids: number[]) => void }) {
   return (
     <>
       {combos.map((c, i) => (
@@ -85,7 +88,7 @@ function ComboList({ combos, dispatch }: { combos: Combo[]; dispatch: Dispatch<A
           </ul>
           <button
             type="button"
-            onClick={() => dispatch({ type: "applyCombo", ids: c.picks.map((p) => p.id) })}
+            onClick={() => onApplyCombo(c.picks.map((p) => p.id))}
             className={`min-h-[42px] w-full cursor-pointer rounded-[10px] border border-[#111] bg-[#111] px-2.5 py-2.5 text-[13px] font-semibold text-white hover:bg-black ${FOCUS}`}
           >
             {`Apply combo ${i + 1}`}
@@ -96,24 +99,25 @@ function ComboList({ combos, dispatch }: { combos: Combo[]; dispatch: Dispatch<A
   );
 }
 
-export const Combos = memo(function Combos({ available, need, combos, transfers, budget, flash, dispatch }: Props) {
+export const Combos = memo(function Combos({ available, need, combos, transfers, budget, flash, dispatch, mobileHidden, onApplyCombo, onApplyTransfer }: Props) {
   if (!available) return null;
   const comboMsg = flash?.where === "comboMsg" ? flash.text : null;
-  const singles = need.length > 6;
+  const singles = need.length > MAX_SLOTS_FOR_SEARCH;
 
   let body;
-  if (need.length === 0) body = <TransferList transfers={transfers} dispatch={dispatch} />;
+  if (need.length === 0) body = <TransferList transfers={transfers} onApplyTransfer={onApplyTransfer} />;
   else if (singles) body = <SinglesList need={need} combos={combos} budget={budget} dispatch={dispatch} />;
   else if (combos.length === 0) body = <p className={NOTE}>{`No combination of ${need.length} fits £${budget.toFixed(1)}m — remove a pricier pick first.`}</p>;
-  else body = <ComboList combos={combos} dispatch={dispatch} />;
+  else body = <ComboList combos={combos} onApplyCombo={onApplyCombo} />;
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-white p-3.5">
-      <h2 title="Best total Meta for the exact slots you still need, inside the money you have left. Top 5 shown." className="mb-2 font-display text-base font-bold tracking-[-0.01em]">
-        Smart combinations
+    <section id="combos" className={`flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-white p-3.5 ${mobileHidden ? "max-[1020px]:hidden" : ""}`}>
+      <h2 title="Best total Meta for the exact slots you still need, inside the money you have left. Top 5 shown." className="mb-2 flex items-baseline justify-between gap-2 font-display text-base font-bold tracking-[-0.01em]">
+        <span>Smart combinations</span>
+        <span className="text-xs font-semibold text-muted">{need.length === 0 ? `Transfers · £${budget.toFixed(1)}m left` : `${need.length} left · £${budget.toFixed(1)}m`}</span>
       </h2>
-      {comboMsg && <p className="mb-2.5 text-xs font-semibold text-[#a33b3b]">{comboMsg}</p>}
-      <div className="min-h-0 flex-1 overflow-auto max-[1020px]:max-h-[60dvh]">{body}</div>
+      {comboMsg && <p role="status" className={`mb-2.5 text-xs font-semibold ${flash?.tone === "info" ? "text-[#0d6c46]" : "text-[#a33b3b]"}`}>{comboMsg}</p>}
+      <div className="min-h-0 flex-1 overflow-auto max-[1020px]:overflow-visible">{body}</div>
     </section>
   );
 });

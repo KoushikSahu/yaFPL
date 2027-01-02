@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Header } from "@/components/nav/Header";
-import { computeCombos, computeTransfers } from "@/lib/combos";
+import { combosBadge, computeCombos, computeTransfers } from "@/lib/combos";
 import type { Bundle } from "@/lib/types";
 import { Budget } from "./Budget";
 import { Combos } from "./Combos";
@@ -10,6 +10,7 @@ import { GwSelector } from "./GwSelector";
 import { Picker } from "./Picker";
 import { Pitch } from "./Pitch";
 import { PlayerSheet } from "./PlayerSheet";
+import { FOCUS } from "./Slot";
 import { optimizeGw } from "./optimize";
 import { type Role, initialState, loadSaved, makeReducer, missingSlots, saveSquad, spentOf, starters, toRows, xpAt } from "./state";
 import "./my-team.css";
@@ -25,6 +26,10 @@ export function MyTeam({ data }: { data: Bundle | null }) {
   const drag = dragId === null ? null : (byId.get(dragId) ?? null);
   const [sheetId, setSheetId] = useState<number | null>(null);
   const [replaceId, setReplaceId] = useState<number | null>(null);
+  const [asideTab, setAsideTab] = useState<"picker" | "combos">("picker");
+  const pendingPitchScroll = useRef(false);
+  const pickerTabRef = useRef<HTMLButtonElement>(null);
+  const combosTabRef = useRef<HTMLButtonElement>(null);
 
   const onDrop = useCallback((id: number, to: Role, withId?: number) => {
     setDragId(null);
@@ -65,6 +70,10 @@ export function MyTeam({ data }: { data: Bundle | null }) {
     () => (data ? computeCombos(players, squad, need, left) : []),
     [data, players, squad, need, left],
   );
+  const badge = useMemo(
+    () => (data ? combosBadge(need.length, combos.length, transfers.length) : null),
+    [data, need.length, combos.length, transfers.length],
+  );
 
   const captain = rows.find((r) => r.p.id === state.captain)?.p;
   const total = data
@@ -74,11 +83,36 @@ export function MyTeam({ data }: { data: Bundle | null }) {
   const sheetRow = rows.find((r) => r.p.id === sheetId) ?? null;
   const replacing = rows.find((r) => r.p.id === replaceId)?.p ?? null;
 
+  const selectAsideTab = useCallback((tab: "picker" | "combos") => {
+    setAsideTab(tab);
+    if (tab === "combos") setReplaceId(null);
+  }, []);
   const onReplace = useCallback((id: number) => {
     setReplaceId(id);
-    document.getElementById("picker")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setAsideTab("picker");
+    document.getElementById("team-tools")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
   const onDone = useCallback(() => setReplaceId(null), []);
+  const onApplyCombo = useCallback((ids: number[]) => {
+    if (ids.length === 0) return;
+    setReplaceId(null);
+    pendingPitchScroll.current = true;
+    dispatch({ type: "applyCombo", ids });
+  }, [dispatch]);
+  const onApplyTransfer = useCallback((out: number, incoming: number) => {
+    setReplaceId(null);
+    pendingPitchScroll.current = true;
+    dispatch({ type: "transfer", out, in: incoming });
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (!pendingPitchScroll.current) return;
+    pendingPitchScroll.current = false;
+    if (state.flash?.where === "comboMsg" && state.flash.tone !== "info") return;
+    if (window.matchMedia("(max-width: 1020px)").matches) {
+      document.getElementById("pitch")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [state.squad, state.flash]);
 
   const canOptimize = Boolean(data && state.hydrated && gi >= 0 && players.some((p) => gi < p.xp.length));
   const onOptimize = useCallback(() => {
@@ -131,7 +165,66 @@ export function MyTeam({ data }: { data: Bundle | null }) {
             />
             <Pitch rows={rows} gi={gi} state={state} drag={drag} dispatch={dispatch} setDragId={setDragId} onDrop={onDrop} onOpen={setSheetId} />
           </div>
-          <aside className="flex min-h-0 flex-col gap-3">
+          <aside id="team-tools" className="flex min-h-0 scroll-mt-20 flex-col gap-3">
+            {data && (
+              <div
+                role="tablist"
+                aria-label="Squad tools"
+                className="hidden max-[1020px]:grid grid-cols-2 gap-1 rounded-2xl border border-border bg-white p-1.5"
+                onKeyDown={(e) => {
+                  let next: "picker" | "combos" | null = null;
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") next = asideTab === "picker" ? "combos" : "picker";
+                  else if (e.key === "Home") next = "picker";
+                  else if (e.key === "End") next = "combos";
+                  if (!next) return;
+                  e.preventDefault();
+                  selectAsideTab(next);
+                  (next === "picker" ? pickerTabRef : combosTabRef).current?.focus();
+                }}
+              >
+                <button
+                  ref={pickerTabRef}
+                  type="button"
+                  role="tab"
+                  id="tab-picker"
+                  aria-controls="picker"
+                  aria-selected={asideTab === "picker"}
+                  tabIndex={asideTab === "picker" ? 0 : -1}
+                  onClick={() => selectAsideTab("picker")}
+                  className={`flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-[13px] font-semibold transition-colors ${asideTab === "picker" ? "bg-[#111] text-white" : "text-muted hover:text-fg"} ${FOCUS}`}
+                >
+                  Player picker
+                </button>
+                <button
+                  ref={combosTabRef}
+                  type="button"
+                  role="tab"
+                  id="tab-combos"
+                  aria-controls="combos"
+                  aria-selected={asideTab === "combos"}
+                  tabIndex={asideTab === "combos" ? 0 : -1}
+                  onClick={() => selectAsideTab("combos")}
+                  className={`flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-[13px] font-semibold transition-colors ${asideTab === "combos" ? "bg-[#111] text-white" : "text-muted hover:text-fg"} ${FOCUS}`}
+                >
+                  <span>Smart combos</span>
+                  {badge && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        badge.tone === "ready"
+                          ? asideTab === "combos"
+                            ? "bg-[#0d8a5c] text-white"
+                            : "bg-[#e7f6ee] text-[#0d6c46]"
+                          : asideTab === "combos"
+                            ? "bg-white/20 text-white"
+                            : "bg-bg text-muted"
+                      }`}
+                    >
+                      {badge.label}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
             <Picker
               setDragId={setDragId}
               players={players}
@@ -145,8 +238,20 @@ export function MyTeam({ data }: { data: Bundle | null }) {
               dispatch={dispatch}
               replacing={replacing}
               onDone={onDone}
+              mobileHidden={!!data && asideTab !== "picker"}
             />
-            <Combos available={!!data} need={need} combos={combos} transfers={transfers} budget={left} flash={state.flash} dispatch={dispatch} />
+            <Combos
+              available={!!data}
+              need={need}
+              combos={combos}
+              transfers={transfers}
+              budget={left}
+              flash={state.flash}
+              dispatch={dispatch}
+              mobileHidden={asideTab !== "combos"}
+              onApplyCombo={onApplyCombo}
+              onApplyTransfer={onApplyTransfer}
+            />
           </aside>
         </div>
       </main>

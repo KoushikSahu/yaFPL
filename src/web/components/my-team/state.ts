@@ -1,8 +1,10 @@
 import { MAX_PER_CLUB, POSITIONS, type Player, type Pos } from "@/lib/types";
+import { MAX_SLOTS_FOR_SEARCH } from "@/lib/combos";
 
 export const STORAGE_KEY = "yafpl.myteam.v1";
 export const BUDGET = 100;
 export const QUOTA: Record<Pos, number> = { GKP: 2, DEF: 5, MID: 5, FWD: 3 };
+const SQUAD_SIZE = Object.values(QUOTA).reduce((a, b) => a + b, 0);
 const NO_FIXTURE = "—";
 
 export const MAX_XI = 11;
@@ -12,7 +14,7 @@ export const XI_MIN: Record<Pos, number> = { GKP: 1, DEF: 3, MID: 2, FWD: 1 };
 export type Role = "S" | "B";
 export type Entry = { id: number; role: Role };
 export type Row = { p: Player; role: Role };
-export type Flash = { where: "pitchMsg" | "pickMsg" | "comboMsg" | "optimizeMsg"; text: string };
+export type Flash = { where: "pitchMsg" | "pickMsg" | "comboMsg" | "optimizeMsg"; text: string; tone?: "error" | "info" };
 export type Saved = { season: string; s: [number, Role][]; c: number | null; v: number | null; b: number | null };
 export type State = {
   squad: Entry[];
@@ -230,7 +232,19 @@ export function makeReducer(byId: Map<number, Player>) {
         const p = byId.get(action.id);
         if (!p) return state;
         const r = addRow(rowsOf(state), p, state.budget);
-        if (r.error) return { ...state, flash: { where: action.where, text: r.error } };
+        if (r.error) return { ...state, flash: { where: action.where, text: r.error, tone: "error" } };
+        if (action.where === "comboMsg") {
+          const rem = SQUAD_SIZE - r.rows.length;
+          return {
+            ...state,
+            squad: toEntries(r.rows),
+            flash: {
+              where: "comboMsg",
+              tone: "info",
+              text: rem === 0 ? `Added ${p.name} — squad complete.` : rem <= MAX_SLOTS_FOR_SEARCH ? `Added ${p.name} — full combinations unlocked.` : `Added ${p.name} — ${rem} slot${rem === 1 ? "" : "s"} left.`,
+            },
+          };
+        }
         return { ...state, squad: toEntries(r.rows) };
       }
 
@@ -275,26 +289,41 @@ export function makeReducer(byId: Map<number, Player>) {
       case "applyCombo": {
         let rows = rowsOf(state);
         let refused = 0;
+        let added = 0;
         for (const id of action.ids) {
           const p = byId.get(id);
           if (!p) continue;
+          const prevLen = rows.length;
           const r = addRow(rows, p, state.budget);
           if (r.error) refused++;
+          else if (r.rows.length > prevLen) added++;
           rows = r.rows;
         }
         return {
           ...state,
           squad: toEntries(rows),
-          flash: refused ? { where: "comboMsg", text: `${refused} pick${refused > 1 ? "s" : ""} blocked by the count rules.` } : state.flash,
+          swapArm: null,
+          flash: refused > 0
+            ? { where: "comboMsg", text: `${refused} pick${refused > 1 ? "s" : ""} blocked by the count rules.`, tone: "error" }
+            : added > 0
+              ? { where: "pitchMsg", text: `Applied combo — added ${added} player${added === 1 ? "" : "s"}.`, tone: "info" }
+              : state.flash,
         };
       }
 
       case "transfer": {
         const p = byId.get(action.in);
-        if (!p) return state;
+        const outPlayer = rowsOf(state).find((r) => r.p.id === action.out)?.p;
+        if (!p || !outPlayer) return state;
         const rows = rowsOf(state).map((r) => (r.p.id === action.out ? { p, role: r.role } : r));
         const heir = (id: number | null) => (id === action.out ? p.id : id);
-        return { ...state, squad: toEntries(rows), ...keepLeaders(rows, heir(state.captain), heir(state.vice)) };
+        return {
+          ...state,
+          squad: toEntries(rows),
+          swapArm: null,
+          flash: { where: "pitchMsg", text: `Transferred ${outPlayer.name} → ${p.name}.`, tone: "info" },
+          ...keepLeaders(rows, heir(state.captain), heir(state.vice)),
+        };
       }
 
       case "gw":

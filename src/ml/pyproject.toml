@@ -1,6 +1,7 @@
 [project]
 name = "yafpl"
 version = "0.1.0"
+license = "PolyForm-Noncommercial-1.0.0"
 description = "Add your description here"
 authors = [
     { name = "Koushik Sahu", email = "koushiksahu68@gmail.com" }

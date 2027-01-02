@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const SLIDES = [
   {
-    text: "Open-source xP model — inspect gameweek MAE, RMSE, bias, and predicted vs. actual points.",
+    text: "Source-available xP model — inspect gameweek MAE, RMSE, bias, and predicted vs. actual points.",
     cta: "View Metrics",
     href: "/stats",
   },

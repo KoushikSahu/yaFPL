@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { ListBundle, ListPlayer, Pos } from "@/lib/types";
 import { Header } from "@/components/nav/Header";
+import { DisclaimerFooter } from "@/components/DisclaimerFooter";
 import { SearchIcon } from "@/components/SearchIcon";
 import { PlayerFilters } from "./PlayerFilters";
 import { PlayerRow } from "./PlayerRow";
@@ -114,7 +115,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
         </button>
       </Header>
 
-      <main className="max-w-[1280px] w-full mx-auto px-8 pt-4 pb-4 flex-1 min-h-0 flex flex-col max-[599px]:px-[18px] max-[599px]:pt-4 max-[599px]:pb-4">
+      <main className="max-w-[1280px] w-full mx-auto px-8 pt-4 pb-3 flex-1 min-h-0 flex flex-col max-[599px]:px-[18px] max-[599px]:pt-4 max-[599px]:pb-3">
         <div inert={filtersOpen} className="flex flex-none items-center gap-4 flex-wrap mb-3">
           <span className="inline-flex items-center gap-2.5 text-xs font-semibold tracking-[0.08em] uppercase text-muted before:content-[''] before:w-[3px] before:h-[18px] before:bg-accent before:rounded-sm">
             {data ? `FPL ${data.season} · Gameweek ${data.gw}` : "FPL"}
@@ -217,6 +218,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
           />
         </div>
       </main>
+      <DisclaimerFooter inert={filtersOpen} />
     </div>
   );
 }

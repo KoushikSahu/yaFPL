@@ -1,6 +1,6 @@
 # yaFPL
 
-yaFPL = "Yet another FPL". Open source tool to help you manage your Fantasy Premier League team.
+yaFPL = "Yet another FPL". Source-available, non-commercial tool to help you manage your Fantasy Premier League team.
 
 ## Prerequisites
 
@@ -49,3 +49,7 @@ All commands below run from the ML project at `src/ml`.
 ## TensorBoard
 
 Training logs to `data/runs/xp_<UTC timestamp>` by default (`[/warm]` suffix on warm starts). View with `uv run --project src/ml tensorboard --logdir data/runs`. Scalars per round: `loss/train_rmse`, `loss/val_rmse`; final: `final/val_rmse`, `final/val_mae`, `final/baseline_rmse`, `final/best_iteration`; plus `hparams/` text, `feature_importance/gain`, and `pred/val` + `label/val` histograms.
+
+## License
+
+yaFPL is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`). You may use, modify, and redistribute it for any non-commercial purpose; commercial use is not permitted. See [NOTICE](NOTICE) for required attribution notices.

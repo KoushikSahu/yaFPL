@@ -9,3 +9,12 @@ data:
   RCLONE_CONFIG_AZ_TYPE: azureblob
   RCLONE_CONFIG_AZ_ACCOUNT: yafplstorage
   RCLONE_CONFIG_AZ_ENV_AUTH: "true"
+---
+# Public browser telemetry config for web (not a secret; sent to browsers for minimal DAU/MAU page views).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web
+  namespace: yafpl
+data:
+  APPINSIGHTS_CONNECTION_STRING: "InstrumentationKey=5dca8de0-c88a-4a47-a410-aff245f97d3b;IngestionEndpoint=https://centralindia-0.in.applicationinsights.azure.com/;LiveEndpoint=https://centralindia.livediagnostics.monitor.azure.com/;ApplicationId=26309e93-5d90-445a-8093-b1fd96c457fc"

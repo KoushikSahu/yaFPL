@@ -50,6 +50,10 @@ All commands below run from the ML project at `src/ml`.
 
 Training logs to `data/runs/xp_<UTC timestamp>` by default (`[/warm]` suffix on warm starts). View with `uv run --project src/ml tensorboard --logdir data/runs`. Scalars per round: `loss/train_rmse`, `loss/val_rmse`; final: `final/val_rmse`, `final/val_mae`, `final/baseline_rmse`, `final/best_iteration`; plus `hparams/` text, `feature_importance/gain`, and `pred/val` + `label/val` histograms.
 
+## Telemetry
+
+The hosted web app logs minimal, anonymous page-view telemetry (clean route paths only, without query parameters or personal data) via Azure Application Insights solely to calculate Daily Active Users (DAU) and Monthly Active Users (MAU). This is implemented in [`src/web/components/Telemetry.tsx`](src/web/components/Telemetry.tsx) and is disabled unless `APPINSIGHTS_CONNECTION_STRING` is set. No other telemetry is currently collected, though debugging telemetry may be added in the future if needed.
+
 ## License
 
 yaFPL is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`). You may use, modify, and redistribute it for any non-commercial purpose; commercial use is not permitted. See [NOTICE](NOTICE) for required attribution notices.

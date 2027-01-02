@@ -102,7 +102,16 @@ To pause instead, run `az vm deallocate -g $RG -n yafpl-vm`; the IP and disk kee
 
 - Budget alert at $30/month (see above).
 - Do not enable Container Insights, Managed Prometheus or Defender for Containers; Log Analytics ingestion would cost more than the node.
-- Expected cost: ~$0.80/day once running.
+- Application Insights (`yafpl-appinsights`) is backed by Log Analytics workspace `yafpl-law` (`PerGB2018`) with **30-day retention** and a **`0.1 GB/day` hard daily cap** (≤ 3.1 GB/month), staying strictly within Azure Monitor's 5 GB/month free ingestion grant.
+- Expected cost: ~$0.80/day once running ($0/month extra for Application Insights).
+
+### Application Insights (DAU / MAU telemetry)
+
+Minimal page-view-only browser telemetry is enabled in production via `APPINSIGHTS_CONNECTION_STRING` in `deploy/k8s/config.yaml` (`ConfigMap/web`), read at runtime by `src/web/app/layout.tsx` and passed to `src/web/components/Telemetry.tsx` (disabled when unset in local dev/CI). Only clean route paths (`PageviewData`) are logged for DAU/MAU calculation; AJAX, fetch, exception, and performance auto-tracking are disabled.
+
+- **Log Analytics workspace:** `yafpl-law` (RG `yafpl`, `centralindia`, `PerGB2018`, 30-day retention, `0.1 GB/day` daily quota cap).
+- **Application Insights:** `yafpl-appinsights` (RG `yafpl`, `centralindia`, workspace-based on `yafpl-law`).
+- **Workbook:** `yaFPL Usage & Telemetry Overview` (linked to `yafpl-appinsights` under **Monitoring → Workbooks**), showing rolling DAU/WAU/MAU, stickiness (`DAU / MAU`), new vs. returning users, route popularity, country/OS/browser breakdowns, and daily ingestion volume vs. the `100 MB/day` cap.
 
 ### k3s upkeep
 

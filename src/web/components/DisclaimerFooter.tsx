@@ -69,6 +69,18 @@ function DisclaimerDialog({
           <p>
             yaFPL is an independent project and is not affiliated with, endorsed by, or officially connected to the Premier League or Fantasy Premier League.
           </p>
+          <p>
+            <strong className="font-semibold text-fg">Telemetry:</strong> yaFPL logs minimal, anonymous page-view telemetry (page route only, with no query parameters or personal data) via Azure Application Insights solely to calculate Daily Active Users (DAU) and Monthly Active Users (MAU), as visible in the{" "}
+            <a
+              href="https://github.com/KoushikSahu/yaFPL/blob/master/src/web/components/Telemetry.tsx"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`font-medium text-fg underline decoration-[rgba(17,17,17,0.3)] underline-offset-2 hover:decoration-fg ${FOCUS}`}
+            >
+              source code
+            </a>
+            . No other telemetry is collected, though debugging telemetry may be added in the future if needed.
+          </p>
         </div>
 
         {!onStatsPage && (
@@ -136,7 +148,7 @@ export function DisclaimerFooter({
         onClick={() => setOpen(true)}
         className={`-my-1 cursor-pointer rounded-sm px-0.5 py-1 font-semibold text-fg/80 underline decoration-[rgba(17,17,17,0.3)] underline-offset-2 transition-colors hover:text-fg hover:decoration-fg ${FOCUS}`}
       >
-        Full disclaimer
+        Disclaimer &amp; telemetry
       </button>
     </>
   );

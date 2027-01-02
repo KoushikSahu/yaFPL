@@ -20,7 +20,7 @@ type Props = {
 };
 
 function TransferList({ transfers, onApplyTransfer }: { transfers: Transfer[]; onApplyTransfer: (out: number, incoming: number) => void }) {
-  if (transfers.length === 0) return <p className={NOTE}>Squad complete and no affordable transfer raises Meta.</p>;
+  if (transfers.length === 0) return <p className={NOTE}>No affordable swap raises Meta.</p>;
   return (
     <>
       {transfers.map((t) => (
@@ -48,7 +48,7 @@ function SinglesList({ need, combos, budget, dispatch }: { need: Pos[]; combos: 
   return (
     <>
       <p className={NOTE}>
-        {`Fill down to 6 or fewer empty slots to unlock full combination search. Best single values under £${budget.toFixed(1)}m:`}
+        {`Best picks under £${budget.toFixed(1)}m (full combos unlock at ${MAX_SLOTS_FOR_SEARCH} or fewer slots left):`}
       </p>
       {POSITIONS.filter((pos) => need.includes(pos)).map((pos) => {
         const best = bestOf(pos);
@@ -112,7 +112,7 @@ export const Combos = memo(function Combos({ available, need, combos, transfers,
 
   return (
     <section id="combos" className={`flex min-h-0 flex-1 flex-col rounded-2xl border border-border bg-white p-3.5 ${mobileHidden ? "max-[1020px]:hidden" : ""}`}>
-      <h2 title="Best total Meta for the exact slots you still need, inside the money you have left. Top 5 shown." className="mb-2 flex items-baseline justify-between gap-2 font-display text-base font-bold tracking-[-0.01em]">
+      <h2 className="mb-2 flex items-baseline justify-between gap-2 font-display text-base font-bold tracking-[-0.01em]">
         <span>Smart combinations</span>
         <span className="text-xs font-semibold text-muted">{need.length === 0 ? `Transfers · £${budget.toFixed(1)}m left` : `${need.length} left · £${budget.toFixed(1)}m`}</span>
       </h2>

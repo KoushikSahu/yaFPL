@@ -130,7 +130,7 @@ export function PlayerFilters(props: Props) {
             </span>
           </label>
           <label className="flex items-center justify-between text-sm font-medium">
-            <span>Under 20% owned (differentials)</span>
+            <span>Under 20% owned</span>
             <span className="relative w-[42px] h-6 flex-none">
               <input
                 type="checkbox"

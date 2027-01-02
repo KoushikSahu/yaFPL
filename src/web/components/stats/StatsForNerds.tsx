@@ -28,14 +28,13 @@ const signed = (v: number) => {
   return `${r > 0 ? "+" : ""}${r.toFixed(2)}`;
 };
 
-function MetricCard({ label, value, hint, all, note }: { label: string; value: string; hint?: string; all: string; note: string }) {
+function MetricCard({ label, value, hint, all }: { label: string; value: string; hint?: string; all: string }) {
   return (
     <div className={`${CARD} flex flex-col gap-1.5`}>
       <span className={LABEL}>{label}</span>
       <span className="font-display text-[28px] font-bold leading-[1.1] tracking-[-0.02em] text-fg">{value}</span>
       {hint && <span className="text-xs font-semibold text-fg">{hint}</span>}
       <span className="text-xs font-semibold text-muted">All weeks: {all}</span>
-      <p className="text-xs text-muted">{note}</p>
     </div>
   );
 }
@@ -69,7 +68,7 @@ const ErrorChart = memo(function ErrorChart({ weeks }: { weeks: Week[] }) {
       </div>
       <div className="overflow-x-auto">
         <svg viewBox={`0 0 ${BOX.width} ${BOX.height}`} role="img" aria-labelledby={`${id}-t ${id}-d`} className="w-full h-auto min-w-[560px]">
-          <title id={`${id}-t`}>MAE and RMSE per finished gameweek</title>
+          <title id={`${id}-t`}>MAE and RMSE per gameweek</title>
           <desc id={`${id}-d`}>{`Error in points from GW ${first} to GW ${last}. Lower is better.`}</desc>
           {chart.yTicks.map((t) => (
             <g key={t}>
@@ -158,11 +157,11 @@ export function StatsForNerds({ data }: { data: Stats | null }) {
         {!data && (
           <Empty
             title="Stats unavailable"
-            body="Start the API with task api:run and make sure a predictions CSV exists, then reload."
+            body="Stats couldn't be loaded. Try again in a moment."
           />
         )}
         {data && (!last || !overall) && (
-          <Empty title="No finished gameweek has predictions yet." body="Stats appear once a gameweek finishes." />
+          <Empty title="No gameweek stats yet" body="Stats appear once predicted fixtures finish." />
         )}
 
         {data && last && overall && (
@@ -170,10 +169,10 @@ export function StatsForNerds({ data }: { data: Stats | null }) {
             <div>
               <h2 className={`${LABEL} mb-2`}>Gameweek {last.gw}</h2>
               <div className="grid grid-cols-2 min-[900px]:grid-cols-4 gap-3">
-                <MetricCard label="MAE" value={`${last.mae.toFixed(2)}${star}`} all={`${overall.mae.toFixed(2)}${allStar}`} note="Average size of a miss. Direction is ignored." />
-                <MetricCard label="RMSE" value={`${last.rmse.toFixed(2)}${star}`} all={`${overall.rmse.toFixed(2)}${allStar}`} note="Like MAE, but large misses count more." />
-                <MetricCard label="Bias" value={`${signed(last.bias)}${star}`} hint={last.bias > 0 ? "over-predicting" : last.bias < 0 ? "under-predicting" : "no bias"} all={`${signed(overall.bias)}${allStar}`} note="Average of xP minus points. Above zero means the model is too high." />
-                <MetricCard label="Players" value={`${last.n}${star}`} all={`${overall.n}${allStar}`} note={data.partial ? "Players with a finished fixture in the gameweek." : "Players with a fixture in the gameweek."} />
+                <MetricCard label="MAE" value={`${last.mae.toFixed(2)}${star}`} all={`${overall.mae.toFixed(2)}${allStar}`} />
+                <MetricCard label="RMSE" value={`${last.rmse.toFixed(2)}${star}`} all={`${overall.rmse.toFixed(2)}${allStar}`} />
+                <MetricCard label="Bias" value={`${signed(last.bias)}${star}`} hint={last.bias > 0 ? "over-predicting" : last.bias < 0 ? "under-predicting" : "no bias"} all={`${signed(overall.bias)}${allStar}`} />
+                <MetricCard label="Players" value={`${last.n}${star}`} all={`${overall.n}${allStar}`} />
               </div>
               {data.partial && (
                 <p className="mt-2 text-xs text-muted">* Gameweek {last.gw} is not complete yet; figures are partial.</p>

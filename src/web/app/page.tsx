@@ -18,7 +18,7 @@ function Featured({ landing }: { landing: Landing | null }) {
   const thumbs = [
     {
       value: landing ? compact.format(landing.managers) : "—",
-      name: "Active Managers",
+      name: "Managers",
       meta: landing ? `Season ${landing.season}` : "—",
     },
     {
@@ -28,7 +28,7 @@ function Featured({ landing }: { landing: Landing | null }) {
     },
     {
       value: landing?.cap ? `${Math.round(landing.cap.own)}%` : "—",
-      name: landing?.cap ? `${landing.cap.name} Ownership` : "Captain Ownership",
+      name: landing?.cap ? `${landing.cap.name} Ownership` : "Most Captained",
       meta: !landing ? "—" : gwKnown ? `Most captained GW${landing.gw}` : "Gameweek 1 not played yet",
     },
   ];

@@ -5,18 +5,18 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const SLIDES = [
   {
-    text: "Open-source xP models with nothing hidden — inspect gameweek MAE, RMSE, bias, and predicted vs. actual points.",
+    text: "Open-source xP model — inspect gameweek MAE, RMSE, bias, and predicted vs. actual points.",
     cta: "View Metrics",
     href: "/stats",
   },
   {
-    text: "Compare every Premier League player with the yaFPL Meta rating — weighted expected points over the next five gameweeks.",
+    text: "Compare Premier League players with the yaFPL Meta rating — weighted expected points over the next 5 gameweeks.",
     cta: "Explore Players",
     href: "/players",
   },
   {
-    text: "Player Stats, Points Prediction, and Smart Suggestions — all surfaced in one clean dashboard built for quick decisions.",
-    cta: "See Features",
+    text: "Build your 15-man squad, optimize your starting XI by gameweek xP, and find transfers that raise Meta.",
+    cta: "Build My Team",
     href: "/my-team",
   },
 ];
@@ -142,7 +142,7 @@ export function Slideshow({ thumbs }: { thumbs: ReactNode }) {
         </div>
         <div className="flex items-center gap-5">
           <a
-            href="https://github.com/KoushikSahu/yafpl"
+            href="https://github.com/KoushikSahu/yaFPL"
             aria-label="GitHub"
             target="_blank"
             rel="noopener noreferrer"

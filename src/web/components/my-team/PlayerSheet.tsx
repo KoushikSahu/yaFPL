@@ -73,7 +73,6 @@ export function PlayerSheet({ p, role, captain, vice, gi, selGw, dispatch, onRep
         <button type="button" aria-pressed={vice} disabled={!starter} onClick={done(() => dispatch({ type: "lead", id: p.id, which: "V" }))} className={BTN}>
           Make vice-captain
         </button>
-        {!starter && <p className="text-xs text-muted">Captain and vice-captain must be starters.</p>}
         <button type="button" onClick={done(() => dispatch({ type: "swap", id: p.id }))} className={BTN}>
           {`Swap with a ${starter ? "bench" : p.pos === "GKP" ? "starting" : "starting or bench"} player`}
         </button>

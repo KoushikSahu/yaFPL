@@ -120,7 +120,6 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
             {data ? `FPL ${data.season} · Gameweek ${data.gw}` : "FPL"}
           </span>
           <h1 className="font-display font-bold text-[28px] leading-[1.1] tracking-[-0.02em] text-fg">Player Centre</h1>
-          <p className="basis-full text-base leading-[1.6] text-muted max-w-[62ch]">Every Premier League player as its own card — price, total points, form and ownership, plus the last three games, the next five fixtures, and one yaFPL Meta rating to guide picks.</p>
         </div>
 
         <div inert={filtersOpen} className="flex-none flex flex-wrap gap-3 items-center bg-white border border-border rounded-[14px] p-3 mb-3">
@@ -131,7 +130,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search players or clubs — try “Saka” or “Arsenal”"
+              placeholder="Search players or clubs"
               autoComplete="off"
               className="border-none bg-transparent outline-none w-full text-sm text-fg placeholder:text-muted"
             />
@@ -182,11 +181,7 @@ export function PlayerCentre({ data }: { data: ListBundle | null }) {
                 <h3 className="font-display text-xl text-fg mb-2 tracking-[-0.01em]">
                   {data ? "No players match those filters" : "Player data unavailable"}
                 </h3>
-                <p>
-                  {data
-                    ? "Loosen the price cap or clear a position to see more of the pool."
-                    : "Start the API with task api:run and make sure a predictions CSV exists, then reload."}
-                </p>
+                {!data && <p>Player data couldn&apos;t be loaded. Try again in a moment.</p>}
                 {data && (
                   <button
                     type="button"
